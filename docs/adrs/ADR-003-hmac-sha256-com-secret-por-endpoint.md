@@ -34,13 +34,14 @@ endpoint dele foi a plataforma. Não atende o requisito de [09:19] Sofia.
 - Autenticidade e integridade verificáveis com bibliotecas disponíveis em qualquer stack ([09:20] Sofia); do nosso
   lado basta o módulo `crypto` do Node.
 - O vazamento de uma secret afeta um único endpoint.
-- Rotação sem janela de indisponibilidade para o cliente.
+- O grace period permite rotacionar sem derrubar a integração, desde que o envio nesse intervalo continue verificável
+  com a secret antiga (mecanismo a definir).
 
 ### Negativas e trade-offs
 - HMAC é simétrico: a secret precisa ser **recuperável** pelo worker, logo não pode ser guardada como hash (como se
   faz com senha em `src/modules/users/user.service.ts`). Proteção em repouso é ponto para a revisão de segurança.
 - Os caminhos de redação de `src/shared/logger/index.ts` não cobrem secrets de webhook; precisam ser ampliados.
-- Durante o grace period há duas secrets válidas, e a reunião **não definiu** como o envio assina nesse intervalo
-  (proposta no FDD, questão aberta no RFC).
+- Durante o grace period há duas secrets válidas, e a reunião **não definiu** como o envio assina nesse intervalo.
+  Questão em aberto para a revisão de segurança.
 - Se o motivo da rotação for vazamento, a secret comprometida ainda vale por até 24 h.
 - A assinatura cobre o corpo, não o header `X-Timestamp`: sozinho, ele não garante proteção contra replay.

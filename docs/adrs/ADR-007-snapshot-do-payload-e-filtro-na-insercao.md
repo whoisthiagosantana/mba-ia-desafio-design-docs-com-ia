@@ -33,11 +33,16 @@ linhas ([09:34] Bruno).
 - O evento é fiel ao instante da transição, mesmo se enviado 15 horas depois.
 - A assinatura HMAC é calculada sobre um corpo estável entre tentativas.
 - A outbox só guarda o que alguém quer receber.
-- O envio não depende de o pedido ainda existir (`src/modules/orders/order.service.ts` permite apagar pedidos
-  cancelados).
+- O envio não depende de o pedido ainda existir (`src/modules/orders/order.service.ts` permite apagar pedidos em
+  `PENDING` ou `CANCELLED`).
 
 ### Negativas e trade-offs
 - Alterar o filtro ou cadastrar um webhook não é retroativo: transições anteriores não geram eventos.
 - A transação de status ganha uma consulta aos webhooks do customer.
-- O payload ocupa espaço na outbox, na DLQ e no histórico.
-- Mudanças de formato convivem com eventos antigos ainda pendentes no formato anterior.
+- (Análise) O caso inverso também vale: eventos já gravados para um endpoint depois desativado, removido ou com filtro
+  reduzido continuam na fila. A reunião não decidiu o que fazer com eles.
+- (Análise) A criação do pedido grava `PENDING` no histórico sem passar por `changeStatus`, e nenhuma transição de
+  `src/modules/orders/order.status.ts` leva a `PENDING`: assinar `PENDING` nunca geraria evento.
+- (Proposta) Há uma linha da outbox por endpoint interessado, para que a falha de um não provoque reenvio aos outros.
+  A reunião não decidiu a granularidade.
+- O snapshot pode ser entregue horas depois já desatualizado; quem quiser o estado atual consulta o pedido.

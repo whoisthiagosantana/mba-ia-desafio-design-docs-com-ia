@@ -24,7 +24,9 @@ Usar o padrão **transactional outbox** sobre o MySQL já existente:
 - um worker separado (ver [ADR-005](ADR-005-worker-separado-em-polling.md)) lê a tabela e faz o HTTP.
 
 A tabela tem índices em status do evento (pendente, processando, falhou, entregue) e em `created_at`; o worker lê
-pendentes em lotes pequenos. A chave primária é UUID, como no restante de `prisma/schema.prisma`.
+pendentes em lotes pequenos ([09:08] Diego). Como a falha permanente vai para outra tabela
+([ADR-002](ADR-002-retry-com-backoff-exponencial-e-dlq.md)), propomos que "falhou" signifique, na outbox, "aguardando
+reenvio". A chave primária é UUID, como nas entidades de domínio de `prisma/schema.prisma` ([09:51] Larissa).
 
 ## Alternativas Consideradas
 
@@ -51,4 +53,4 @@ em um sistema externo reintroduz o problema de escrita dupla que a outbox elimin
 - A entrega deixa de ser imediata: depende do worker.
 - A tabela cresce. O arquivamento das linhas entregues (cerca de 30 dias) ficou **fora do escopo** desta feature
   ([09:08] Diego) e precisará de dono.
-- O MySQL passa a acumular também a carga de leitura do worker.
+- O MySQL transacional dos pedidos passa a receber uma consulta do worker a cada 2 segundos, mesmo sem eventos.

@@ -3,6 +3,7 @@
 ## Status
 
 Aceito ([09:17] Larissa para o retry; [09:18] Diego para a DLQ, confirmado no resumo de [09:48] Larissa).
+Pendente de confirmação: se as 5 tentativas incluem o envio original (ver Decisão).
 
 ## Contexto
 
@@ -15,8 +16,9 @@ tem timeout de 10 segundos; estourou, é falha ([09:42] Diego).
 - Backoff exponencial com **5 tentativas**, nos intervalos **1 min, 5 min, 30 min, 2 h e 12 h**.
 - Esgotadas as tentativas, o evento é considerado falha permanente e vai para a tabela **`webhook_dead_letter`**,
   separada da outbox, com payload, motivo da falha e timestamp.
-- O reprocessamento é **manual**, por `POST /api/v1/admin/webhooks/dead-letter/:id/replay`, que recoloca o evento na
-  outbox como pendente. Exige role `ADMIN` e registra quem executou ([09:36] Sofia, [09:36] Larissa).
+- O reprocessamento é **manual**, por `POST /api/v1/admin/webhooks/dead-letter/:id/replay` (prefixo `/api/v1` de
+  `src/app.ts`), que recoloca o evento na outbox como pendente ([09:18] Diego). Exige role `ADMIN` e registra quem
+  executou ([09:36] Sofia, [09:36] Larissa).
 
 **Interpretação adotada, a confirmar:** as 5 tentativas são 5 **reenvios** depois do envio original (até 6 chamadas
 HTTP). Só essa leitura usa os cinco intervalos e fecha as "quase 15 horas entre primeira falha e última tentativa"
@@ -40,12 +42,12 @@ evidência para debug e reprocessamento ([09:17] Larissa, [09:18] Diego).
 ## Consequências
 
 ### Positivas
-- Cobre indisponibilidades de até cerca de 15 horas sem intervenção humana.
+- Na interpretação adotada, cobre indisponibilidades de até 14h36 sem intervenção humana (na outra, só 2h36).
 - Falhas permanentes ficam isoladas, auditáveis e reprocessáveis.
 
 ### Negativas e trade-offs
 - Um cliente fora por mais de ~15 h só recebe o evento se alguém fizer replay manual ([09:17] Marcos aceitou).
 - Sem aviso automático: email ao cliente ficou fora desta fase ([09:37] Larissa).
-- Um evento em espera de reenvio pode ser ultrapassado por um evento posterior do mesmo pedido; o tratamento está no
-  FDD e a questão aberta no RFC.
+- (Análise) Um evento em espera de reenvio pode ser ultrapassado por um evento posterior do mesmo pedido, o que afeta a
+  ordem prevista no [ADR-005](ADR-005-worker-separado-em-polling.md). Questão em aberto; a reunião não a discutiu.
 - Duas tabelas a manter consistentes (mover para a DLQ e fazer replay precisam ser transacionais).

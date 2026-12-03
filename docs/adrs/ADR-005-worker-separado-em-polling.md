@@ -19,7 +19,8 @@ abaixo de 10 segundos já é tempo real ([09:02] Marcos). A aplicação hoje tem
 - Usa o **mesmo banco e a mesma `DATABASE_URL`**, com instância própria de `PrismaClient`, pois o client é por
   processo ([09:30] Bruno).
 - Na primeira versão há **um único worker**. A ordem é implícita por `order_id` (processamento por `created_at`);
-  **não há garantia de ordenação global**.
+  **não há garantia de ordenação global**. A reunião condicionou a ordem ao worker único e não analisou o efeito dos
+  reenvios ([ADR-002](ADR-002-retry-com-backoff-exponencial-e-dlq.md)).
 
 ## Alternativas Consideradas
 
@@ -44,7 +45,12 @@ Mais vazão. **Adiada**: perderia a ordenação; se for necessário, particionar
 ### Negativas e trade-offs
 - O polling acrescenta até 2 s de espera a cada evento, aceitos ([09:10] Larissa), e consulta o banco mesmo sem
   trabalho.
-- Um processo a mais para implantar e supervisionar.
+- (Análise) Worker parado interrompe todas as entregas sem afetar o `GET /health` de `src/app.ts`, que é só da API;
+  a parada precisa ser detectada pela idade do evento pendente mais antigo.
+- (Análise) Queda no meio de um envio deixa o evento em "processando"; é preciso recuperá-lo na inicialização.
+- (Análise) O `shutdown` de `src/server.ts`, usado como molde, chama `process.exit(0)`; o worker precisa antes esperar
+  o envio em andamento.
+- (Análise) Sem retomada ordenada por pedido, um reenvio pode entregar `SHIPPED` antes de `PROCESSING`.
 - Um único worker limita a vazão: um endpoint lento (até 10 s por chamada) atrasa os demais e pode estourar a meta de
   10 s. A reunião não tratou desse caso.
 - Escalar exigirá revisitar este ADR.
