@@ -32,12 +32,12 @@ contraria a política do [ADR-002](ADR-002-retry-com-backoff-exponencial-e-dlq.m
 
 ### Positivas
 - Simples de implementar e padrão de mercado (Stripe e GitHub foram citados, [09:25] Diego).
-- Retry e replay ficam seguros, desde que o `X-Event-Id` seja preservado.
+- Retry é seguro porque o `X-Event-Id` não muda; o replay também será, se o identificador for preservado.
 
 ### Negativas e trade-offs
 - Joga responsabilidade para o cliente ([09:25] Sofia): quem não deduplicar pode processar um evento duas vezes.
 - (Análise) Como o replay manual não tem prazo, o cliente precisa guardar os `X-Event-Id` já processados por bem mais
   que as ~15 h da janela de retry.
-- Preservar o `X-Event-Id` no replay da DLQ vira obrigação de implementação.
+- (Proposta, RFC QA-13) Preservar o `X-Event-Id` no replay da DLQ, para que a deduplicação continue valendo.
 - (Proposta) Se vários endpoints do mesmo customer assinam a transição, cada par evento/endpoint é uma linha da outbox
   com `X-Event-Id` próprio; o `X-Webhook-Id` ([09:44] Sofia) identifica o cadastro. A reunião não decidiu isso.

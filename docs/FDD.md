@@ -5,7 +5,7 @@ Especificação de implementação. O porquê de cada decisão está nos [ADRs](
 
 **Convenção:** `[D]` = decidido na reunião; `[P]` = proposta desta especificação para uma lacuna que a reunião não
 decidiu; `[P, QA-n]` = proposta ligada à questão QA-n do [RFC](RFC.md), ainda sem resposta. Pode-se codar com a
-proposta, deixando-a isolada para troca; **QA-5 bloqueia o deploy**. Arquivos marcados como **novo** ainda não existem.
+proposta, deixando-a isolada para troca; **QA-5 é proposta como bloqueio de deploy**, pendente de aprovação. Arquivos marcados como **novo** ainda não existem.
 
 ## 1. Contexto e motivação técnica
 
@@ -274,7 +274,8 @@ A reunião exigiu apenas `https` ([09:23] Sofia). Esta proposta, a validar na re
 - recusar IPs de loopback, privados, link-local e não roteáveis (IPv4: `0.0.0.0/8`, `10.0.0.0/8`, `127.0.0.0/8`,
   `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`; IPv6: `::`, `::1`, `fc00::/7`, `fe80::/10` e IPv4 mapeado);
 - no envio, aplicar a checagem na função `lookup` passada a `https.request`, sobre o IP que será de fato conectado
-  (checar o DNS antes e conectar depois não resiste a troca de DNS); URL com IP literal é checada diretamente;
+  (checar o DNS antes e conectar depois não resiste a troca de DNS); URL com IP literal é checada diretamente. A
+  rejeição no `lookup` é identificada como `WEBHOOK_INVALID_URL` e vai direto à DLQ, sem virar erro de rede;
 - ler a resposta por stream e parar em 2.000 caracteres.
 
 ## 6. Contratos públicos
@@ -298,8 +299,8 @@ Erros seguem o formato atual; `details` só aparece quando existe:
 As respostas de endpoint usam sempre os mesmos campos (`id`, `customerId`, `url`, `events`, `active`, `createdAt`,
 `updatedAt`), com `select` explícito que exclui as secrets.
 
-Rotas de configuração aceitam qualquer role autenticada `[D]` ([09:37] Sofia). Hoje não há vínculo usuário-customer:
-ver o risco FDD-RISK-01.
+O CRUD de configuração aceita qualquer role autenticada `[D]` ([09:37] Sofia); histórico e rotação seguem a mesma
+regra `[P]`. Hoje não há vínculo usuário-customer: ver o risco FDD-RISK-01.
 
 ### 6.1 FDD-CONTRATO-01: `POST /api/v1/webhooks`
 
@@ -380,7 +381,8 @@ Altera `url`, `events` ou `active`. Não é retroativo: vale para as próximas t
 }
 ```
 
-A `url` nova vale também para eventos ainda pendentes `[P]`; corpo vazio é `VALIDATION_ERROR` `[P]`. Status: `200`, `400`, `401`, `404` (`WEBHOOK_NOT_FOUND`).
+A `url` nova vale também para eventos ainda pendentes `[P]`; corpo vazio é `VALIDATION_ERROR` `[P]`. Status: `200`, `400` (`VALIDATION_ERROR`, `WEBHOOK_INVALID_URL`), `401`,
+`404` (`WEBHOOK_NOT_FOUND`).
 
 ### 6.4 FDD-CONTRATO-04: `DELETE /api/v1/webhooks/:id`
 
@@ -501,7 +503,7 @@ Classes em `webhook.errors.ts` (novo), estendendo `AppError` ou as subclasses qu
 | `WEBHOOK_INVALID_URL` | 400 | Cadastro, edição e worker | URL malformada, sem `https` ou com destino proibido `[P]` | API: informar URL pública `https`. Worker: DLQ |
 | `WEBHOOK_PAYLOAD_TOO_LARGE` | 422 | `PATCH /api/v1/orders/:id/status` | Payload acima de 64 KB | Rollback; investigar o dado que inflou o evento |
 | `WEBHOOK_SECRET_REQUIRED` | — | Worker | Endpoint sem secret para assinar | DLQ; rotacionar a secret e fazer replay |
-| `WEBHOOK_INACTIVE` | 409 | Replay e worker | Endpoint desativado ou removido | Desativado: reativar e fazer replay. Removido: sem replay |
+| `WEBHOOK_INACTIVE` | 409 | Replay e worker | Replay: endpoint desativado ou removido; worker: só desativado | Desativado: reativar e fazer replay. Removido: sem replay |
 | `WEBHOOK_ROTATION_CONFLICT` | 409 | Rotação | Sobreposição anterior ainda vigente, ou rotação concorrente | Aguardar o fim da sobreposição, ou repetir |
 | `WEBHOOK_DEAD_LETTER_NOT_FOUND` | 404 | Replay | Registro de DLQ inexistente | Corrigir o id |
 | `WEBHOOK_DEAD_LETTER_ALREADY_REPLAYED` | 409 | Replay | Registro já reprocessado | Nenhum; consultar o histórico |
@@ -606,27 +608,28 @@ Sem tracing distribuído na v1. A trilha de um evento é reconstruída assim: o 
 | FDD-INT-14 | `package.json` | Script `worker` executando o build da nova entry-point, nos moldes de `start`, e variante de desenvolvimento com `tsx watch` |
 | FDD-INT-15 | `tests/setup.ts` | Limpar as quatro tabelas novas no `beforeEach`, antes de `customer` |
 | FDD-INT-16 | `tests/helpers/factories.ts` | Fábrica de endpoint de teste; testes seguem Vitest e Supertest como em `tests/orders.test.ts` |
+| FDD-INT-17 | `src/modules/auth/auth.schemas.ts` | `[P, QA-5]` Se aprovado, `registerSchema` deixa de aceitar `role` |
 
 ## 12. Critérios de aceite técnicos
 
 | ID | Critério |
 |----|----------|
-| FDD-AC-01 | Mudança de status com assinante cria uma linha de outbox por endpoint interessado; sem assinante, nenhuma |
+| FDD-AC-01 | `[P, QA-10]` Mudança de status com assinante cria uma linha de outbox por endpoint interessado; sem assinante, nenhuma |
 | FDD-AC-02 | Falha forçada na inserção da outbox mantém status, histórico e estoque inalterados |
 | FDD-AC-03 | Com worker ativo e receptor saudável, a entrega ocorre em menos de 10 s |
 | FDD-AC-04 | O receptor valida `X-Signature` com a secret do endpoint; secret de outro endpoint não valida |
 | FDD-AC-05 | Receptor que não responde em 10 s gera `WEBHOOK_DELIVERY_TIMEOUT` e reenvio agendado |
-| FDD-AC-06 | Com relógio controlado, os cinco reenvios seguem 1m/5m/30m/2h/12h e a falha seguinte move o evento à DLQ |
+| FDD-AC-06 | `[P, QA-6]` Com relógio controlado, os cinco reenvios seguem 1m/5m/30m/2h/12h e a falha seguinte move o evento à DLQ |
 | FDD-AC-07 | Replay por `ADMIN` reentrega com o mesmo `X-Event-Id` `[P, QA-13]` e registra o usuário; `OPERATOR` recebe `403` |
 | FDD-AC-08 | Cadastro com URL `http` retorna `400 WEBHOOK_INVALID_URL` |
-| FDD-AC-09 | Após rotação, ambas as secrets validam por 24 h; depois, só a nova |
+| FDD-AC-09 | `[P, QA-8]` Após rotação, ambas as secrets validam por 24 h; depois, só a nova |
 | FDD-AC-10 | `[P, QA-7]` Duas transições do mesmo pedido chegam na ordem, mesmo se a primeira precisar de reenvio |
 | FDD-AC-11 | `GET .../deliveries` devolve no máximo 100 itens com resultado, payload, resposta e duração |
 | FDD-AC-12 | Nenhum log contém secret, inclusive quando se força um erro do Prisma nas operações de webhook |
 | FDD-AC-13 | Reiniciar a API não interrompe o worker; reiniciar o worker não perde eventos |
-| FDD-AC-14 | Evento de endpoint desativado vai à DLQ; de endpoint removido é descartado com log |
-| FDD-AC-15 | Teste unitário: payload acima de 64 KB lança `WEBHOOK_PAYLOAD_TOO_LARGE`; secret vazia leva à DLQ |
-| FDD-AC-16 | URL que resolve para endereço privado é recusada no cadastro e no envio |
+| FDD-AC-14 | `[P, QA-11]` Evento de endpoint desativado vai à DLQ; de endpoint removido é descartado com log |
+| FDD-AC-15 | `[P, QA-9]` Teste unitário: payload acima de 64 KB lança `WEBHOOK_PAYLOAD_TOO_LARGE`; secret vazia leva à DLQ |
+| FDD-AC-16 | `[P]` URL que resolve para endereço privado é recusada no cadastro e no envio |
 
 Para testar o processador, o cliente HTTP e o relógio são injetados `[P]`, o que dispensa um receptor `https` real.
 
@@ -634,7 +637,7 @@ Para testar o processador, o cliente HTTP e o relógio são injetados `[P]`, o q
 
 | ID | Risco | Prob. | Impacto | Mitigação |
 |----|-------|-------|---------|-----------|
-| FDD-RISK-01 | Sem vínculo usuário-customer, um autenticado gere webhooks e lê entregas de qualquer customer; e o registro público aceita `role: ADMIN` (`src/modules/auth/auth.schemas.ts`), o que anula o controle do replay | Média | Alto | Pré-requisito de deploy (QA-5): tirar `role` do registro público e vincular usuário a customer, ou restringir a configuração a `ADMIN` (muda os status `403` dos contratos) |
+| FDD-RISK-01 | Sem vínculo usuário-customer, um autenticado gere webhooks e lê entregas de qualquer customer; e o registro público aceita `role: ADMIN` (`src/modules/auth/auth.schemas.ts`), o que anula o controle do replay | Média | Alto | Proposta de pré-requisito de deploy (QA-5): tirar `role` do registro público e, além disso, vincular usuário a customer ou restringir configuração, rotação e histórico a `ADMIN` (muda os status `403` dos contratos) |
 | FDD-RISK-02 | SSRF pela URL cadastrada | Média | Alto | FDD-FLUXO-06, validado na revisão de segurança |
 | FDD-RISK-03 | Endpoint lento atrasa os demais no worker sequencial | Média | Médio | Timeout de 10 s, métrica de latência, revisar concorrência entre pedidos distintos |
 | FDD-RISK-04 | Publicação alonga a transação além do limite padrão do Prisma | Baixa | Alto | Uma leitura e poucas inserções; teste com vários endpoints |

@@ -43,5 +43,6 @@ endpoint dele foi a plataforma. Não atende o requisito de [09:19] Sofia.
 - Os caminhos de redação de `src/shared/logger/index.ts` não cobrem secrets de webhook; precisam ser ampliados.
 - Durante o grace period há duas secrets válidas, e a reunião **não definiu** como o envio assina nesse intervalo.
   Questão em aberto para a revisão de segurança.
-- Se o motivo da rotação for vazamento, a secret comprometida ainda vale por até 24 h.
+- Se o motivo da rotação for vazamento, a secret comprometida ainda vale por até 24 h; revogação imediata e nova
+  rotação nesse intervalo são questões em aberto.
 - A assinatura cobre o corpo, não o header `X-Timestamp`: sozinho, ele não garante proteção contra replay.

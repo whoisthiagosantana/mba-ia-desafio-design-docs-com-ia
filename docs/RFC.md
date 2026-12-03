@@ -16,8 +16,8 @@ Propomos webhooks **outbound** para avisar clientes B2B quando o status de um pe
 **outbox no MySQL**, na mesma transação da mudança de status; um **worker em processo separado**, em polling de 2 s,
 entrega por HTTPS com assinatura **HMAC-SHA256** e secret por endpoint. A garantia é **at-least-once**, com
 deduplicação pelo cliente via `X-Event-Id`. Falhas são reenviadas com backoff e, esgotadas as tentativas, vão para uma
-**DLQ** com replay manual. Estimativa: três sprints, incluindo a revisão de segurança. **Há um ponto bloqueante antes
-do deploy:** o sistema não vincula usuários a customers (QA-5).
+**DLQ** com replay manual. Estimativa: três sprints, incluindo a revisão de segurança. **Propomos um bloqueio de
+deploy**, a aprovar pelos revisores: o sistema não vincula usuários a customers (QA-5).
 
 ## Contexto e problema
 
@@ -76,16 +76,16 @@ dados e fluxos estão no [FDD](FDD.md).
 | RFC-QA-1 | Rate limiting de saída (ex.: 50 mudanças em um minuto) | Observar e implementar se virar problema | [09:38] Diego, [09:39] Larissa |
 | RFC-QA-2 | Aviso por email quando o webhook falha repetidamente | Adiado: talvez na próxima fase, após medir o impacto | [09:37] Marcos, [09:37] Larissa |
 | RFC-QA-3 | Como escalar para vários workers sem perder a ordem | Adiado; partição por `order_id` ou lock pessimista foram citados | [09:13] Diego |
-| RFC-QA-4 | Endurecer a autorização da configuração | Na v1 vale qualquer role autenticada; endurecer depois | [09:37] Sofia |
+| RFC-QA-4 | Endurecer a autorização da configuração | Na v1 vale qualquer role autenticada; endurecer depois (ver a proposta em QA-5) | [09:37] Sofia |
 
 ### Lacunas encontradas na redação (decisão pedida aos revisores)
 
 | ID | Lacuna | Proposta para discussão | Quem decide |
 |----|--------|-------------------------|-------------|
-| RFC-QA-5 | **Bloqueante.** Não há vínculo entre usuário e customer; o `customer_id` vem no body ou no path ([09:32] Larissa), e o registro público aceita `role: ADMIN` (`src/modules/auth/auth.schemas.ts`) | Antes do deploy: tirar `role` do registro público e vincular usuário a customer, ou restringir a configuração a `ADMIN` (revisaria [09:37] Sofia) | Sofia, Larissa, Marcos |
+| RFC-QA-5 | **Proposta de bloqueio.** Não há vínculo entre usuário e customer; o `customer_id` vem no body ou no path ([09:32] Larissa), e o registro público aceita `role: ADMIN` (`src/modules/auth/auth.schemas.ts`) | Antes do deploy, em qualquer caso tirar `role` do registro público; além disso, vincular usuário a customer, ou restringir configuração, rotação e histórico a `ADMIN` (revisaria [09:37] Sofia) | Sofia, Larissa, Marcos |
 | RFC-QA-6 | As 5 tentativas incluem o envio original? [09:17] Diego (cinco intervalos, ~15 h) aponta que não; "total 5 tentativas" ([09:48] Larissa) aponta que sim, e então o intervalo de 12 h nunca é usado | 1 envio + 5 reenvios | Diego, Larissa |
 | RFC-QA-7 | Um reenvio permite que um evento posterior ultrapasse o anterior do mesmo pedido | Segurar os posteriores daquele pedido e endpoint; custo: atraso de até ~15 h, e o replay ainda reordena | Diego, Marcos |
-| RFC-QA-8 | Como assinar durante as 24 h de sobreposição, e como revogar de imediato uma secret vazada | Enviar assinaturas das duas secrets; revogação imediata fica a decidir | Sofia |
+| RFC-QA-8 | Como assinar durante as 24 h de sobreposição, e como revogar de imediato uma secret vazada | Enviar assinaturas das duas secrets e recusar nova rotação durante a sobreposição; custo: uma secret vazada não pode ser trocada de novo nesse intervalo. Revogação imediata fica a decidir | Sofia |
 | RFC-QA-9 | Onde aplicar o teto de 64 KB: na inserção (desfaz a mudança de status) ou no envio (vai para a DLQ) | Na inserção, pois o payload sem itens fica muito abaixo do teto | Bruno, Sofia |
 | RFC-QA-10 | Uma linha de outbox por endpoint, cada uma com seu `X-Event-Id`? | Sim | Diego, Bruno |
 | RFC-QA-11 | O que fazer com eventos já enfileirados de um endpoint desativado ou removido | Desativado: enviar à DLQ; removido: descartar | Marcos, Bruno |
@@ -96,7 +96,8 @@ dados e fluxos estão no [FDD](FDD.md).
 ## Impacto e riscos
 
 **Sistema existente:** chamada nova dentro de `changeStatus`; tabelas novas em `prisma/schema.prisma`; módulo
-registrado em `src/app.ts` e `src/routes/index.ts`; script novo em `package.json` e um segundo processo para implantar.
+registrado em `src/app.ts` e `src/routes/index.ts`; script novo em `package.json` e um segundo processo para implantar; se QA-5 for aprovada, muda também
+`src/modules/auth/auth.schemas.ts`.
 Os payloads dos endpoints atuais não mudam, mas `PATCH /api/v1/orders/:id/status` passa a poder falhar por causa da
 publicação do evento.
 

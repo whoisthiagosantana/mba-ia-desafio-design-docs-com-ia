@@ -61,7 +61,7 @@ base; não fixamos meta. A meta de PRD-OBJ-03 não tem data própria; depende da
 | PRD-FORA-06 | Ordem global entre pedidos diferentes | Limitação conhecida; clientes não pediram | [09:13] Larissa, [09:14] Marcos |
 | PRD-FORA-07 | Arquivamento de eventos antigos entregues | Fora do escopo desta feature | [09:08] Diego |
 | PRD-FORA-08 | Itens do pedido na notificação | Fora; o cliente consulta o pedido se precisar | [09:43] Diego |
-| PRD-FORA-09 | Autorização mais rígida na configuração de webhooks | Adiado; por ora vale qualquer role autenticada (ver PRD-RISK-02) | [09:37] Sofia |
+| PRD-FORA-09 | Autorização mais rígida na configuração de webhooks | Adiado; por ora vale qualquer role autenticada (ver PRD-RISK-02 e a proposta da RFC QA-5) | [09:37] Sofia |
 | PRD-FORA-10 | Vários processadores em paralelo | Adiado | [09:13] Diego |
 
 ## Requisitos funcionais
@@ -77,7 +77,7 @@ base; não fixamos meta. A meta de PRD-OBJ-03 não tem data própria; depende da
 | PRD-FR-07 | A notificação informa evento, tipo, momento, pedido (id e número), status anterior e novo, customer e valor total, retratando o momento da mudança | [09:43] Diego, [09:52] Larissa |
 | PRD-FR-08 | Cada requisição leva identificador do evento, assinatura, momento do envio e identificador do endpoint | [09:44] Diego, [09:44] Sofia |
 | PRD-FR-09 | O cliente consegue verificar que a notificação veio da plataforma e não foi adulterada | [09:19] Sofia |
-| PRD-FR-10 | Rotacionar a secret pela API, com a anterior válida por 24 h (forma de assinar nesse intervalo em aberto, RFC QA-8) | [09:21] Sofia |
+| PRD-FR-10 | Rotacionar a secret pela API, com a anterior válida por 24 h (forma de assinar nesse intervalo em aberto, e proposta de recusar nova rotação durante ele, RFC QA-8) | [09:21] Sofia |
 | PRD-FR-11 | Reenviar automaticamente em caso de falha, em 5 tentativas com intervalos de 1 min, 5 min, 30 min, 2 h e 12 h (proposta: contadas após o envio original, RFC QA-6) | [09:17] Larissa, [09:48] Larissa |
 | PRD-FR-12 | Separar e preservar as notificações que esgotaram as tentativas, com o motivo | [09:18] Diego |
 | PRD-FR-13 | Permitir que um `ADMIN` reprocesse uma notificação falha, registrando quem fez | [09:18] Diego, [09:36] Sofia |
@@ -97,7 +97,7 @@ base; não fixamos meta. A meta de PRD-OBJ-03 não tem data própria; depende da
 | PRD-RNF-06 | Somente URLs `https` | [09:23] Sofia |
 | PRD-RNF-07 | Conteúdo de no máximo 64 KB; acima disso é erro, sem truncar | [09:23] Sofia, [09:24] Larissa |
 | PRD-RNF-08 | Secret exclusiva por endpoint | [09:21] Sofia |
-| PRD-RNF-09 | Configuração e histórico abertos a qualquer role autenticada; reprocessamento restrito a `ADMIN` | [09:36] Larissa, [09:37] Sofia |
+| PRD-RNF-09 | Configuração aberta a qualquer role autenticada (histórico e rotação seguem a mesma regra, por proposta); reprocessamento restrito a `ADMIN` | [09:36] Marcos, [09:37] Sofia, [09:36] Larissa |
 | PRD-RNF-10 | Ordem apenas entre eventos do mesmo pedido, com um único processador. Reenvios e reprocessamentos podem quebrá-la; como tratar está em aberto (RFC, QA-7) | [09:13] Larissa |
 | PRD-RNF-11 | O envio funciona em processo independente da API | [09:11] Diego |
 | PRD-RNF-12 | Sem infraestrutura nova; reusar banco e padrões do projeto | [09:07] Diego, [09:30] Larissa |
@@ -123,7 +123,7 @@ base; não fixamos meta. A meta de PRD-OBJ-03 não tem data própria; depende da
 | PRD-DEP-03 | Confirmação do prazo com os clientes (Marcos) | [09:47] Marcos |
 | PRD-DEP-04 | Alteração na mudança de status do módulo de pedidos | [09:40] Bruno |
 | PRD-DEP-05 | Cliente expõe endpoint `https`, verifica a assinatura e deduplica | [09:20] Sofia, [09:23] Sofia, [09:25] Diego |
-| PRD-DEP-06 | Decisão de acesso antes do deploy (RFC, QA-5): o modelo de dados não vincula usuário a customer (`prisma/schema.prisma`) e o registro público aceita o papel de administrador (`src/modules/auth/auth.schemas.ts`) | `prisma/schema.prisma` |
+| PRD-DEP-06 | Decisão de acesso antes do deploy, proposta como bloqueio e pendente de aprovação (RFC, QA-5): o modelo de dados não vincula usuário a customer (`prisma/schema.prisma`) e o registro público aceita o papel de administrador (`src/modules/auth/auth.schemas.ts`) | `prisma/schema.prisma` |
 
 Planejamento estimado ([09:46] Larissa): modelagem de outbox e DLQ, 1 sprint; worker e retry, 1; configuração e
 histórico, meia; integração com pedidos e testes ponta a ponta, meia; assinatura, schemas e validações, "mais um
@@ -138,8 +138,8 @@ Probabilidade e impacto são avaliação desta redação.
 | ID | Risco | Probabilidade | Impacto | Mitigação |
 |----|-------|---------------|---------|-----------|
 | PRD-RISK-01 | Perder a Atlas por atraso; se o "fim de novembro" for o de 2026, já passou na data deste documento (2026-12-03) | Alta | Alto | Marcos confirma a data com o cliente ([09:47] Marcos) e comunica o plano ([09:49] Marcos) |
-| PRD-RISK-02 | Um usuário configurar webhook ou ver entregas de outro customer, ou se registrar como `ADMIN` | Média | Alto | Antes do deploy: tirar o papel do registro público e vincular usuário a customer, ou restringir a configuração a `ADMIN` (RFC, QA-5) |
-| PRD-RISK-03 | Vazamento de secret, como já ocorreu em log de um cliente ([09:22] Diego) | Média | Alto | Secret por endpoint, rotação, ocultação nos logs, revisão de segurança |
+| PRD-RISK-02 | Um usuário configurar webhook ou ver entregas de outro customer, ou se registrar como `ADMIN` | Média | Alto | Proposta, antes do deploy: tirar o papel do registro público e, além disso, vincular usuário a customer ou restringir configuração, rotação e histórico a `ADMIN` (RFC, QA-5) |
+| PRD-RISK-03 | Vazamento de secret, como já ocorreu em log de um cliente ([09:22] Diego) | Média | Alto | Secret por endpoint, rotação, ocultação nos logs, revisão de segurança. Limite: enquanto não houver revogação imediata (RFC QA-8), a secret vazada vale até o fim da sobreposição |
 | PRD-RISK-04 | Cliente processar a mesma notificação duas vezes | Média | Médio | Identificador estável do evento e destaque no portal |
 | PRD-RISK-05 | Volume alto de mudanças sobrecarregar o cliente (sem rate limiting) | Baixa | Médio | Observar o volume por cliente e decidir ([09:39] Diego) |
 | PRD-RISK-06 | Um cliente lento atrasar as notificações dos demais | Média | Médio | Medir a latência por cliente e rever o processamento se a meta falhar; o limite de 10 s só restringe o dano por chamada |
@@ -165,7 +165,7 @@ Probabilidade e impacto são avaliação desta redação.
 | PRD-AC-10 | Se o evento não puder ser registrado, o status do pedido não muda |
 | PRD-AC-11 | É possível editar, remover, listar, ativar e desativar endpoints |
 | PRD-AC-12 | Chamada sem resposta em 10 s conta como falha; conteúdo acima de 64 KB gera erro; o identificador do evento se repete nos reenvios |
-| PRD-AC-13 | A decisão de acesso (PRD-DEP-06) foi aplicada: conforme a opção escolhida, ninguém acessa webhooks de customer alheio e o registro público não cria administradores |
+| PRD-AC-13 | Se a proposta de PRD-DEP-06 for aprovada: o registro público não cria administradores e, conforme a opção, ninguém não autorizado acessa webhooks de um customer |
 
 ## Estratégia de testes e validação
 
