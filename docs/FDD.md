@@ -211,7 +211,7 @@ LIMIT 10;
    - fazer o POST com `https.request` do Node, `signal: AbortSignal.timeout(10_000)` `[D]` para o timeout; ele não
      segue redirecionamentos `[P]`;
    - **em uma transação**, gravar a linha em `WebhookDelivery` e o novo estado do evento;
-   - resposta 2xx → `DELIVERED`, `deliveredAt`; qualquer outra coisa → FDD-FLUXO-03 `[P]` critério de sucesso.
+   - resposta 2xx → `DELIVERED`, `deliveredAt`; qualquer outra coisa → FDD-FLUXO-03 `[P, QA-14]` critério de sucesso.
 4. **Exceção inesperada em um evento** `[P]`: o `catch` conta como tentativa falha e segue o FDD-FLUXO-03 (inclusive a
    DLQ no limite), para que um evento defeituoso não trave a fila. `lastError` e `failureReason` são truncados em 500
    caracteres. Se nem essa escrita funcionar, o passo 1 do ciclo seguinte recupera a linha.
@@ -251,7 +251,7 @@ A reunião não pediu um endpoint de listagem da DLQ: o `:id` do replay é obtid
 2. Endpoint removido ou inativo → `WEBHOOK_INACTIVE`.
 3. `updateMany` com condição `replayedAt = null`, gravando `replayedAt` e `replayedById`; zero linhas →
    `WEBHOOK_DEAD_LETTER_ALREADY_REPLAYED`.
-4. Inserir na outbox com `id = eventId` original `[P]` (mantém o `X-Event-Id` para a deduplicação), `seq` novo,
+4. Inserir na outbox com `id = eventId` original `[P, QA-13]` (mantém o `X-Event-Id` para a deduplicação), `seq` novo,
    `PENDING`, `attemptCount = 0`.
 5. Após o commit, logar `webhook_dead_letter_replayed` com o `userId` `[D]` ([09:36] Sofia).
 
@@ -260,11 +260,11 @@ Um replay pode chegar depois de eventos mais novos do mesmo pedido; o cliente de
 ### 5.5 FDD-FLUXO-05: rotação de secret
 
 Em uma transação: ler a secret atual e gravar com `updateMany({ where: { id, secret: lida } })`: `previousSecret =
-lida`, `previousSecretExpiresAt = agora + 24 h` `[D]`, `secret = nova`. Zero linhas afetadas indica rotação
-concorrente → `WEBHOOK_ROTATION_CONFLICT` `[P]`. A nova secret é gerada com `crypto.randomBytes(32).toString('hex')`
-`[P]`. **Atenção** `[P, QA-8]`: uma segunda rotação dentro das 24 h descarta na hora a secret mais antiga, encurtando
-o prazo decidido para ela; serve como revogação de uma secret vazada (rotacionar duas vezes). Expirado o prazo, o
-worker ignora `previousSecret`.
+lida`, `previousSecretExpiresAt = agora + 24 h` `[D]`, `secret = nova`. A nova secret é gerada com
+`crypto.randomBytes(32).toString('hex')` `[P]`. É recusada com `WEBHOOK_ROTATION_CONFLICT` `[P, QA-8]`: uma rotação
+enquanto a sobreposição anterior ainda vale (para não encurtar as 24 h decididas) ou uma rotação concorrente (zero
+linhas afetadas). A revogação imediata de uma secret vazada fica em aberto (QA-8). Expirado o prazo, o worker ignora
+`previousSecret`.
 
 ### 5.6 FDD-FLUXO-06: validação do destino (SSRF) `[P]`
 
@@ -402,8 +402,7 @@ O caminho é `[P]`; a capacidade é `[D]` ([09:21] Sofia). Request sem corpo.
 }
 ```
 
-Status: `200`, `400`, `401`, `404` (`WEBHOOK_NOT_FOUND`), `409` (`WEBHOOK_ROTATION_CONFLICT`). Uma segunda rotação em
-menos de 24 h invalida a secret mais antiga (FDD-FLUXO-05).
+Status: `200`, `400`, `401`, `404` (`WEBHOOK_NOT_FOUND`), `409` (`WEBHOOK_ROTATION_CONFLICT`, ver FDD-FLUXO-05).
 
 ### 6.6 FDD-CONTRATO-06: `GET /api/v1/webhooks/:id/deliveries`
 
@@ -503,7 +502,7 @@ Classes em `webhook.errors.ts` (novo), estendendo `AppError` ou as subclasses qu
 | `WEBHOOK_PAYLOAD_TOO_LARGE` | 422 | `PATCH /api/v1/orders/:id/status` | Payload acima de 64 KB | Rollback; investigar o dado que inflou o evento |
 | `WEBHOOK_SECRET_REQUIRED` | — | Worker | Endpoint sem secret para assinar | DLQ; rotacionar a secret e fazer replay |
 | `WEBHOOK_INACTIVE` | 409 | Replay e worker | Endpoint desativado ou removido | Desativado: reativar e fazer replay. Removido: sem replay |
-| `WEBHOOK_ROTATION_CONFLICT` | 409 | Rotação | Outra rotação ocorreu ao mesmo tempo | Repetir a chamada |
+| `WEBHOOK_ROTATION_CONFLICT` | 409 | Rotação | Sobreposição anterior ainda vigente, ou rotação concorrente | Aguardar o fim da sobreposição, ou repetir |
 | `WEBHOOK_DEAD_LETTER_NOT_FOUND` | 404 | Replay | Registro de DLQ inexistente | Corrigir o id |
 | `WEBHOOK_DEAD_LETTER_ALREADY_REPLAYED` | 409 | Replay | Registro já reprocessado | Nenhum; consultar o histórico |
 | `WEBHOOK_DELIVERY_TIMEOUT` | — | Worker | Sem resposta em 10 s | Retry |
@@ -580,7 +579,7 @@ Sem tracing distribuído na v1. A trilha de um evento é reconstruída assim: o 
 | ID | Item |
 |----|------|
 | FDD-DEP-01 | MySQL existente (`docker-compose.yml` usa 8.0); nenhuma infraestrutura nova |
-| FDD-DEP-02 | Node 20 ou superior (`package.json`): `fetch`, `AbortSignal.timeout` e `crypto` nativos; `uuid`, `zod`, `pino` e Prisma já instalados |
+| FDD-DEP-02 | Node 20 ou superior (`package.json`): `https`, `AbortSignal.timeout` e `crypto` nativos; `uuid`, `zod`, `pino` e Prisma já instalados |
 | FDD-DEP-03 | Migração apenas aditiva; implantar nesta ordem: migração, worker, API. Eventos só surgem depois que há endpoint cadastrado |
 | FDD-DEP-04 | `src/config/env.ts` valida todas as variáveis: o worker precisa de `DATABASE_URL` e também de `JWT_SECRET` |
 | FDD-DEP-05 | Compatibilidade: os payloads de sucesso dos endpoints atuais não mudam; `PATCH /api/v1/orders/:id/status` ganha os erros possíveis da publicação |
@@ -618,10 +617,10 @@ Sem tracing distribuído na v1. A trilha de um evento é reconstruída assim: o 
 | FDD-AC-04 | O receptor valida `X-Signature` com a secret do endpoint; secret de outro endpoint não valida |
 | FDD-AC-05 | Receptor que não responde em 10 s gera `WEBHOOK_DELIVERY_TIMEOUT` e reenvio agendado |
 | FDD-AC-06 | Com relógio controlado, os cinco reenvios seguem 1m/5m/30m/2h/12h e a falha seguinte move o evento à DLQ |
-| FDD-AC-07 | Replay por `ADMIN` reentrega com o mesmo `X-Event-Id` e registra o usuário; `OPERATOR` recebe `403` |
+| FDD-AC-07 | Replay por `ADMIN` reentrega com o mesmo `X-Event-Id` `[P, QA-13]` e registra o usuário; `OPERATOR` recebe `403` |
 | FDD-AC-08 | Cadastro com URL `http` retorna `400 WEBHOOK_INVALID_URL` |
 | FDD-AC-09 | Após rotação, ambas as secrets validam por 24 h; depois, só a nova |
-| FDD-AC-10 | Duas transições do mesmo pedido chegam na ordem, mesmo se a primeira precisar de reenvio |
+| FDD-AC-10 | `[P, QA-7]` Duas transições do mesmo pedido chegam na ordem, mesmo se a primeira precisar de reenvio |
 | FDD-AC-11 | `GET .../deliveries` devolve no máximo 100 itens com resultado, payload, resposta e duração |
 | FDD-AC-12 | Nenhum log contém secret, inclusive quando se força um erro do Prisma nas operações de webhook |
 | FDD-AC-13 | Reiniciar a API não interrompe o worker; reiniciar o worker não perde eventos |
