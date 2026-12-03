@@ -20,6 +20,7 @@ descartado ou adiado. Nenhum código da aplicação foi alterado.
 | Claude (Opus), como coordenador | Escreveu o briefing de trabalho: processo exigido, entregáveis, regras e o verificador mecânico |
 | Claude Code com modelo Sonnet, como executor (sessão não interativa) | Leu transcrição e código, fez a extração, escreveu e corrigiu os documentos, gerou o tracker e o verificador |
 | Sub-agentes do Claude Code (ferramenta Agent) | Filtro de descartados e adiados; revisores adversariais de ADRs, RFC, FDD e PRD; auditor de rastreabilidade |
+| Sub-agente Claude (Sonnet), só leitura e sem o contexto do executor, acionado pelo coordenador | Revisão independente de conteúdo da entrega |
 | Scripts Python (escritos pela IA) | Geração do tracker a partir de um mapeamento item → origem e verificação mecânica |
 
 ## Workflow adotado
@@ -32,8 +33,8 @@ descartado ou adiado. Nenhum código da aplicação foi alterado.
 3. **Produção na ordem ADRs → RFC → FDD → PRD → Tracker → README.** Para cada documento: primeira versão e commit;
    revisão por um sub-agente com prompt próprio; correção e novo commit.
 4. **Fronteiras entre documentos.** PRD fica em produto, RFC em arquitetura e questões em aberto, ADRs em uma decisão
-   cada, FDD em implementação. Lacunas nunca viram decisão: no FDD são marcadas `[P]` e ligadas às questões `QA-n` do
-   RFC.
+   cada, FDD em implementação. Lacunas nunca viram decisão: no FDD são marcadas `[P]`, ligadas às questões `QA-n` do
+   RFC ou listadas como propostas na seção 5.6.
 5. **Rastreabilidade.** Os itens receberam IDs, e o tracker é gerado a partir de um mapeamento feito item a item.
 6. **Verificação mecânica.** Um script, mantido fora do repositório, confere timestamps e falantes, caminhos de arquivo, proporções do tracker,
    seções obrigatórias, links e que `src/`, `prisma/`, `tests/` e a transcrição não mudaram.
@@ -106,8 +107,8 @@ Os blocos acima têm os caminhos abreviados e, no prompt 2, a lista de seções 
 
 ## Iterações e ajustes
 
-Foram **6 ciclos de revisão e correção** depois da extração: ADRs, RFC, FDD, PRD e dois de rastreabilidade e
-consistência. O histórico de commits guarda as primeiras versões e as correções.
+Foram **7 ciclos de revisão e correção** depois da extração: ADRs, RFC, FDD, PRD, dois de rastreabilidade e
+consistência e uma revisão independente de conteúdo. O histórico de commits guarda as primeiras versões e as correções.
 
 | Ciclo | O que a IA tinha gerado errado ou raso | O que mudou |
 |-------|----------------------------------------|-------------|
@@ -117,6 +118,22 @@ consistência. O histórico de commits guarda as primeiras versões e as correç
 | PRD | Uma questão aberta (contagem das tentativas) aparecia como fechada; replay não decidido virara critério de aceite; faltava o estado ativo/inativo; meta de latência impossível de medir | Ressalvas, requisito incluído, novas questões QA-13 e QA-14, critérios completados |
 | Consistência | Rotação, replay e autorização descritos de formas diferentes entre os documentos | Alinhamento e marcas de proposta |
 | Tracker | Linhas em que a fala existia mas sustentava só parte do resumo | Resumos encurtados ou fala trocada |
+| Revisão independente | Propostas da IA tinham virado norma, algumas contra a reunião (ver abaixo) | Mecanismos removidos, propostas rebaixadas a questões ou riscos, tracker separando propostas |
+
+### A revisão independente de conteúdo
+
+Depois da entrega, um revisor sem o contexto de quem escreveu deu o veredito "apto com correções". Os ciclos
+anteriores tinham marcado as propostas com `[P]`, mas várias estavam em fluxo, matriz de erros, critérios de aceite e
+dependências, onde passam a valer como requisito. Parte das correções dos próprios ciclos 2 a 4 foi desfeita:
+
+| Problema | Correção |
+|----------|----------|
+| O FDD construía uma garantia de ordem com bloqueio por pedido, quando a reunião registrou a ordem como limitação ([09:13] Larissa), e o bloqueio podia atrasar entregas em horas | Seleção simples por ordem de criação; a ordem no reenvio fica como questão (QA-7) e risco |
+| Proteção contra SSRF virara fluxo, erro e critério; a reunião só exigiu `https` | Vira sugestão à revisão de segurança |
+| "Bloqueio de deploy" e mudança no registro de usuários contrariavam o "por enquanto sim" de [09:37] Sofia | Fica como risco com mitigação sugerida |
+| Recusa de nova rotação e formato da assinatura dupla apareciam como comportamento definido | Movidos para a questão QA-8 |
+| RFC longo e com detalhe de implementação; PRD com caminhos de arquivo | RFC só com QA-1 a QA-8 (as demais viraram propostas no FDD); PRD em linguagem de produto |
+| O tracker contava propostas como itens vindos da transcrição | Tipo `Proposta`, e o mínimo de 70% de `TRANSCRICAO` passou a ser medido sem elas |
 
 Dois pontos que a reunião deixou ambíguos continuam abertos de propósito: se as "5 tentativas" incluem o envio
 original (RFC QA-6) e como assinar durante as 24 h de rotação (QA-8).
