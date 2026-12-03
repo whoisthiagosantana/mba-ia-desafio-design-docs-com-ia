@@ -47,7 +47,7 @@ Mais vazão. **Adiada**: perderia a ordenação; se for necessário, particionar
   trabalho.
 - (Análise) Worker parado interrompe todas as entregas sem afetar o `GET /health` de `src/app.ts`, que é só da API;
   a parada precisa ser detectada pela idade do evento pendente mais antigo.
-- (Análise) Queda no meio de um envio deixa o evento em "processando"; é preciso recuperá-lo na inicialização.
+- (Análise) Queda no meio de um envio deixa o evento em "processando"; é preciso que o worker o recupere.
 - (Análise) O `shutdown` de `src/server.ts`, usado como molde, chama `process.exit(0)`; o worker precisa antes esperar
   o envio em andamento.
 - (Análise) Sem retomada ordenada por pedido, um reenvio pode entregar `SHIPPED` antes de `PROCESSING`.

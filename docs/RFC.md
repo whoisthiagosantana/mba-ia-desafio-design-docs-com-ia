@@ -105,7 +105,7 @@ publicação do evento.
 | Vazamento de secret; ela precisa ficar recuperável no banco e, após rotação, vale mais 24 h | Alta | Redigir `secret` nos logs (`src/shared/logger/index.ts` não cobre), proteção em repouso, revogação imediata (QA-8) |
 | Defeito ou demora na publicação derruba a mudança de status, por desenho ([09:40] Bruno); a transação interativa do Prisma tem tempo limite | Média | Publicação com uma leitura e inserções; testes do `changeStatus` com e sem assinantes |
 | Endpoint lento consome o worker único e fura os 10 s | Média | Medir latência por endpoint; revisar QA-3 se ocorrer |
-| Worker parado ou evento preso em "processando" após queda | Média | Recuperar na inicialização; acompanhar a idade do pendente mais antigo vencido |
+| Worker parado ou evento preso em "processando" após queda | Média | Recuperar linhas órfãs a cada ciclo do worker; acompanhar a idade do pendente mais antigo vencido |
 | `X-Timestamp` não é assinado: o cliente não consegue confiar nele contra replay | Baixa | Documentar; Sofia decide se entra na assinatura |
 | Cliente não deduplica | Média | Destaque no portal de desenvolvedor ([09:26] Marcos) |
 | Prazo: a Atlas pediu fim de novembro ([09:45] Marcos), antes "fim do trimestre" ([09:00] Marcos). Sem a data da reunião não se pode comparar com a estimativa; se for novembro de 2026, já passou na data deste RFC | Alta | Marcos confirmar a data com o cliente ([09:47] Marcos); agendar os dois dias úteis de revisão de segurança ([09:46] Sofia) |
