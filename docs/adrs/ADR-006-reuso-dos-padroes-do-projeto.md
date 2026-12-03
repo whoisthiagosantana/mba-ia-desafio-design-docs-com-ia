@@ -7,8 +7,9 @@ Aceito ([09:30] Larissa).
 ## Contexto
 
 O código base já tem convenções claras. Os módulos de domínio em `src/modules/` seguem a divisão controller, service,
-repository, routes e schemas (a exceção é `auth`, sem repository próprio; ver `src/modules/orders/order.service.ts` e
-`src/modules/orders/order.routes.ts`). A feature precisa de um módulo novo e de um processo novo.
+repository, routes e schemas (ver, por exemplo, `src/modules/orders/order.service.ts` e
+`src/modules/orders/order.routes.ts`; a exceção é `auth`, sem repository próprio). A feature precisa de um módulo novo
+e de um processo novo.
 
 ## Decisão
 
