@@ -4,8 +4,9 @@ Especificação de implementação. O porquê de cada decisão está nos [ADRs](
 [RFC](RFC.md).
 
 **Convenção:** `[D]` = decidido na reunião; `[P]` = proposta desta especificação para uma lacuna que a reunião não
-decidiu; `[P, QA-n]` = proposta ligada à questão QA-n do [RFC](RFC.md), ainda sem resposta. Pode-se codar com a
-proposta, deixando-a isolada para troca; **QA-5 é proposta como bloqueio de deploy**, pendente de aprovação. Arquivos marcados como **novo** ainda não existem.
+decidiu; `[P, QA-n]` = proposta ligada à questão QA-n do [RFC](RFC.md); `[P, FDD-PROP-nn]` = proposta listada na
+seção 5.6, a confirmar na revisão. Pode-se codar com a proposta, deixando-a isolada para troca. Arquivos marcados como
+**novo** ainda não existem.
 
 ## 1. Contexto e motivação técnica
 
@@ -98,7 +99,6 @@ model WebhookEndpoint {
 
 model WebhookOutbox {
   id            String              @id @db.Char(36)   // é o event_id
-  seq           BigInt              @unique @default(autoincrement()) // desempate e ordem por pedido
   webhookId     String              @db.Char(36)
   orderId       String              @db.Char(36)       // sem FK: o evento é um snapshot
   payload       String              @db.MediumText     // bytes exatos que serão assinados e enviados
@@ -111,7 +111,6 @@ model WebhookOutbox {
 
   @@index([status, nextAttemptAt])
   @@index([createdAt])
-  @@index([webhookId, orderId, seq])
   @@map("webhook_outbox")
 }
 
@@ -122,7 +121,7 @@ model WebhookDelivery {
   success        Boolean
   payload        String   @db.MediumText
   responseStatus Int?
-  responseBody   String?  @db.Text      // truncado em 2.000 caracteres [P]
+  responseBody   String?  @db.Text      // resposta do cliente, para o histórico
   errorCode      String?  @db.VarChar(64)
   durationMs     Int
   createdAt      DateTime @default(now())
@@ -167,10 +166,10 @@ Dentro da função, usando **somente** o `tx` recebido ([09:41] Bruno):
 
 1. Buscar endpoints do `order.customerId` com `active = true` e `deletedAt = null`.
 2. Manter os que assinam `toStatus` `[D]` ([09:34] Bruno). Sem nenhum, retornar sem inserir.
-3. Para cada endpoint restante (uma linha por endpoint `[P, QA-10]`):
+3. Para cada endpoint restante (uma linha por endpoint `[P, FDD-PROP-02]`):
    - gerar `eventId` (UUID) `[D]`;
    - montar o JSON do payload (seção 6.8) e serializar **uma vez** `[D]` snapshot;
-   - se `Buffer.byteLength(body, 'utf8') > 65536`, lançar `WebhookPayloadTooLargeError` `[D]` limite, `[P, QA-9]` ponto de
+   - se `Buffer.byteLength(body, 'utf8') > 65536`, lançar `WebhookPayloadTooLargeError` `[D]` limite, `[P, FDD-PROP-01]` ponto de
      verificação;
    - `tx.webhookOutbox.create` com `status = PENDING`.
 4. Qualquer erro propaga e desfaz a transação inteira, inclusive estoque e histórico `[D]` ([09:40] Bruno).
@@ -186,44 +185,38 @@ próximo começa sem esperar `[P]`.
 1. **Recuperar órfãs** `[P]`: no início de cada ciclo, toda linha em `PROCESSING` volta a `FAILED` com
    `nextAttemptAt = agora`. É seguro porque há uma só instância e nenhum envio em curso nesse momento; pode gerar
    duplicata, coberta pelo at-least-once.
-2. Selecionar um lote pequeno (10 `[P]`) de linhas vencidas, mais antigas primeiro `[D]`, ignorando as que têm uma
-   anterior não entregue do mesmo endpoint e pedido `[P, QA-7]`. `agora` vem do relógio do processo, passado como
-   parâmetro do `$queryRaw`, o mesmo que calcula `nextAttemptAt`:
+2. Selecionar um lote pequeno (10 `[P]`) de linhas vencidas, mais antigas primeiro `[D]`. `agora` vem do relógio do
+   processo, passado como parâmetro do `$queryRaw`, o mesmo que calcula `nextAttemptAt`:
 
 ```sql
-SELECT o.id FROM webhook_outbox o
-WHERE o.status IN ('PENDING','FAILED') AND o.nextAttemptAt <= ?   -- agora
-  AND NOT EXISTS (
-    SELECT 1 FROM webhook_outbox p
-    WHERE p.webhookId = o.webhookId AND p.orderId = o.orderId
-      AND p.seq < o.seq AND p.status <> 'DELIVERED')
-ORDER BY o.createdAt, o.seq
+SELECT id FROM webhook_outbox
+WHERE status IN ('PENDING','FAILED') AND nextAttemptAt <= ?   -- agora
+ORDER BY createdAt
 LIMIT 10;
 ```
 
 3. Para cada linha, **uma por vez** `[P]` (ver FDD-RISK-03):
    - marcar `PROCESSING`;
-   - carregar o endpoint `[P, QA-11]`: removido (`deletedAt` ou inexistente) → apagar a linha e logar
+   - carregar o endpoint `[P, FDD-PROP-03]`: removido (`deletedAt` ou inexistente) → apagar a linha e logar
      `webhook_event_discarded`; inativo → DLQ com `WEBHOOK_INACTIVE`; secret vazia → DLQ com
      `WEBHOOK_SECRET_REQUIRED`;
-   - validar o destino (FDD-FLUXO-06); destino proibido → DLQ com `WEBHOOK_INVALID_URL` `[P]`;
    - assinar o `payload` gravado e montar os headers (6.8);
-   - fazer o POST com `https.request` do Node, `signal: AbortSignal.timeout(10_000)` `[D]` para o timeout; ele não
-     segue redirecionamentos `[P]`;
+   - fazer o POST com `https.request` do Node `[P]`, com `signal: AbortSignal.timeout(10_000)` para o timeout de
+     10 s `[D]`;
    - **em uma transação**, gravar a linha em `WebhookDelivery` e o novo estado do evento;
-   - resposta 2xx → `DELIVERED`, `deliveredAt`; qualquer outra coisa → FDD-FLUXO-03 `[P, QA-14]` critério de sucesso.
+   - resposta 2xx → `DELIVERED`, `deliveredAt`; qualquer outra coisa → FDD-FLUXO-03 `[P, FDD-PROP-06]` critério de sucesso.
 4. **Exceção inesperada em um evento** `[P]`: o `catch` conta como tentativa falha e segue o FDD-FLUXO-03 (inclusive a
    DLQ no limite), para que um evento defeituoso não trave a fila. `lastError` e `failureReason` são truncados em 500
    caracteres. Se nem essa escrita funcionar, o passo 1 do ciclo seguinte recupera a linha.
 
-O endpoint só é reavaliado quando a linha vence e não está bloqueada: um evento em espera longa pode sobreviver a uma
+O endpoint só é reavaliado quando a linha vence: um evento em espera longa pode sobreviver a uma
 desativação seguida de reativação. Um envio já em curso termina mesmo após `DELETE`.
 
 ### 5.3 FDD-FLUXO-03: retry
 
 `attemptCount` conta envios que falharam. Após incrementá-lo:
 
-| attemptCount | Falhou o | Próxima ação |
+| attemptCount (tabela: interpretação `[P, QA-6]`) | Falhou o | Próxima ação |
 |--------------|----------|--------------|
 | 1 | envio original | reenvio 1 em 1 min |
 | 2 | reenvio 1 | reenvio 2 em 5 min |
@@ -237,10 +230,14 @@ Intervalos `[D]` ([09:17] Larissa); a contagem "original + 5" `[P, QA-6]` é a i
 `nextAttemptAt` e `lastError`. `X-Event-Id` e corpo não mudam; `X-Timestamp` e, após rotação, `X-Signature` são
 recalculados a cada envio.
 
+Nessa contagem, a última tentativa ocorre 14h36 depois da primeira falha, o que bate com as "quase 15 horas" de
+[09:17] Diego. A fala anterior, "uma janela de até 12 ou 24 horas" ([09:15] Diego), é uma faixa aproximada, dita antes
+de a progressão ser definida; 14h36 cai dentro dela, sem chegar a 24 h.
+
 ### 5.4 FDD-FLUXO-04: DLQ e replay
 
 **Entrada na DLQ**, em uma transação: inserir em `webhook_dead_letter` (payload, motivo, tentativas) e apagar a linha
-da outbox `[P]` (mover, não marcar). Isso libera os eventos posteriores do mesmo pedido.
+da outbox `[P]` (mover, não marcar).
 
 A reunião não pediu um endpoint de listagem da DLQ: o `:id` do replay é obtido no log `webhook_dead_lettered`
 (`deadLetterId`) ou direto no banco. Uma listagem fica para decisão futura.
@@ -251,7 +248,7 @@ A reunião não pediu um endpoint de listagem da DLQ: o `:id` do replay é obtid
 2. Endpoint removido ou inativo → `WEBHOOK_INACTIVE`.
 3. `updateMany` com condição `replayedAt = null`, gravando `replayedAt` e `replayedById`; zero linhas →
    `WEBHOOK_DEAD_LETTER_ALREADY_REPLAYED`.
-4. Inserir na outbox com `id = eventId` original `[P, QA-13]` (mantém o `X-Event-Id` para a deduplicação), `seq` novo,
+4. Inserir na outbox com `id = eventId` original `[P, FDD-PROP-05]` (mantém o `X-Event-Id` para a deduplicação),
    `PENDING`, `attemptCount = 0`.
 5. Após o commit, logar `webhook_dead_letter_replayed` com o `userId` `[D]` ([09:36] Sofia).
 
@@ -259,24 +256,21 @@ Um replay pode chegar depois de eventos mais novos do mesmo pedido; o cliente de
 
 ### 5.5 FDD-FLUXO-05: rotação de secret
 
-Em uma transação: ler a secret atual e gravar com `updateMany({ where: { id, secret: lida } })`: `previousSecret =
-lida`, `previousSecretExpiresAt = agora + 24 h` `[D]`, `secret = nova`. A nova secret é gerada com
-`crypto.randomBytes(32).toString('hex')` `[P]`. É recusada com `WEBHOOK_ROTATION_CONFLICT` `[P, QA-8]`: uma rotação
-enquanto a sobreposição anterior ainda vale (para não encurtar as 24 h decididas) ou uma rotação concorrente (zero
-linhas afetadas). A revogação imediata de uma secret vazada fica em aberto (QA-8). Expirado o prazo, o worker ignora
-`previousSecret`.
+Em uma transação: `previousSecret` recebe a secret atual, `previousSecretExpiresAt = agora + 24 h` e `secret` recebe a
+nova. As duas secrets são válidas por 24 h `[D]` ([09:21] Sofia); expirado o prazo, o worker ignora `previousSecret`.
+A nova secret é gerada com `crypto.randomBytes(32).toString('hex')` `[P]`. Como assinar com as duas, o que fazer com
+uma nova rotação durante a sobreposição (ou concorrente) e como revogar uma secret vazada estão em aberto (RFC, QA-8).
 
-### 5.6 FDD-FLUXO-06: validação do destino (SSRF) `[P]`
+### 5.6 Propostas a confirmar na revisão
 
-A reunião exigiu apenas `https` ([09:23] Sofia). Esta proposta, a validar na revisão de segurança, acrescenta:
-
-- recusar URL com usuário ou senha embutidos;
-- recusar IPs de loopback, privados, link-local e não roteáveis (IPv4: `0.0.0.0/8`, `10.0.0.0/8`, `127.0.0.0/8`,
-  `169.254.0.0/16`, `172.16.0.0/12`, `192.168.0.0/16`; IPv6: `::`, `::1`, `fc00::/7`, `fe80::/10` e IPv4 mapeado);
-- no envio, aplicar a checagem na função `lookup` passada a `https.request`, sobre o IP que será de fato conectado
-  (checar o DNS antes e conectar depois não resiste a troca de DNS); URL com IP literal é checada diretamente. A
-  rejeição no `lookup` é identificada como `WEBHOOK_INVALID_URL` e vai direto à DLQ, sem virar erro de rede;
-- ler a resposta por stream e parar em 2.000 caracteres.
+| ID | Ponto não decidido | Proposta `[P]` |
+|----|--------------------|----------------|
+| FDD-PROP-01 | Onde aplicar o teto de 64 KB | Na inserção, o que desfaz a mudança de status; a alternativa é verificar no envio e mandar à DLQ |
+| FDD-PROP-02 | Granularidade da outbox | Uma linha por endpoint interessado, cada uma com seu `X-Event-Id` |
+| FDD-PROP-03 | Eventos já enfileirados de endpoint desativado ou removido | Desativado: DLQ. Removido: descartar |
+| FDD-PROP-04 | `customer_id` no body ou no path | Body na criação, query na listagem |
+| FDD-PROP-05 | Identificador e contagem no replay | Manter o `X-Event-Id` e zerar as tentativas |
+| FDD-PROP-06 | Que resposta confirma a entrega | Somente 2xx; o resto é reenviado |
 
 ## 6. Contratos públicos
 
@@ -336,7 +330,7 @@ Status: `201`, `400` (`VALIDATION_ERROR`, `WEBHOOK_INVALID_URL`), `401`, `404` (
 
 ### 6.2 FDD-CONTRATO-02: `GET /api/v1/webhooks?customerId={uuid}&page=1&pageSize=20`
 
-`customerId` na query `[P, QA-12]`; paginação `[P]`, como nas demais listagens. Lista os endpoints de um customer, no formato `paginated()` de `src/shared/http/response.ts`. Nunca devolve secret.
+`customerId` na query `[P, FDD-PROP-04]`; paginação `[P]`, como nas demais listagens. Lista os endpoints de um customer, no formato `paginated()` de `src/shared/http/response.ts`. Nunca devolve secret.
 
 `200 OK`
 
@@ -387,7 +381,7 @@ A `url` nova vale também para eventos ainda pendentes `[P]`; corpo vazio é `VA
 ### 6.4 FDD-CONTRATO-04: `DELETE /api/v1/webhooks/:id`
 
 Remoção lógica (`deletedAt`) `[P]`: o histórico permanece no banco, mas deixa de ser exposto pela API. Pendentes são
-descartados pelo worker `[P, QA-11]`.
+descartados pelo worker `[P, FDD-PROP-03]`.
 Request sem corpo; resposta `204 No Content`, sem corpo. Status: `204`, `400`, `401`, `404` (`WEBHOOK_NOT_FOUND`).
 
 ### 6.5 FDD-CONTRATO-05: `POST /api/v1/webhooks/:id/rotate-secret`
@@ -404,7 +398,7 @@ O caminho é `[P]`; a capacidade é `[D]` ([09:21] Sofia). Request sem corpo.
 }
 ```
 
-Status: `200`, `400`, `401`, `404` (`WEBHOOK_NOT_FOUND`), `409` (`WEBHOOK_ROTATION_CONFLICT`, ver FDD-FLUXO-05).
+Status: `200`, `400`, `401`, `404` (`WEBHOOK_NOT_FOUND`).
 
 ### 6.6 FDD-CONTRATO-06: `GET /api/v1/webhooks/:id/deliveries`
 
@@ -468,7 +462,7 @@ Status: `202`, `400`, `401`, `403` (`FORBIDDEN`), `404` (`WEBHOOK_DEAD_LETTER_NO
 |--------|-------|--------|
 | `Content-Type` | `application/json` | [09:44] Diego |
 | `X-Event-Id` | UUID do evento, igual em todos os reenvios | [09:25] Diego |
-| `X-Signature` | HMAC-SHA256 do corpo `[D]`; formato `sha256=<hex>` `[P]` e, na sobreposição, `sha256=<nova>,sha256=<anterior>` `[P, QA-8]` | [09:20] Sofia |
+| `X-Signature` | HMAC-SHA256 do corpo `[D]`; formato `sha256=<hex>` `[P]`; como representar as duas secrets na sobreposição está em aberto (RFC, QA-8) | [09:20] Sofia |
 | `X-Timestamp` | Instante deste envio `[D]`, em ISO 8601 `[P]`; fica fora da assinatura, que cobre só o corpo | [09:44] Diego |
 | `X-Webhook-Id` | Id do endpoint cadastrado | [09:44] Sofia |
 
@@ -500,11 +494,10 @@ Classes em `webhook.errors.ts` (novo), estendendo `AppError` ou as subclasses qu
 |--------|------|-------------|----------|------------|
 | `WEBHOOK_NOT_FOUND` | 404 | API | Endpoint inexistente ou removido | Corrigir o id |
 | `WEBHOOK_CUSTOMER_NOT_FOUND` | 404 | Cadastro e listagem | `customerId` inexistente | Corrigir o id |
-| `WEBHOOK_INVALID_URL` | 400 | Cadastro, edição e worker | URL malformada, sem `https` ou com destino proibido `[P]` | API: informar URL pública `https`. Worker: DLQ |
+| `WEBHOOK_INVALID_URL` | 400 | Cadastro e edição | URL malformada ou sem `https` | Informar URL `https` |
 | `WEBHOOK_PAYLOAD_TOO_LARGE` | 422 | `PATCH /api/v1/orders/:id/status` | Payload acima de 64 KB | Rollback; investigar o dado que inflou o evento |
 | `WEBHOOK_SECRET_REQUIRED` | — | Worker | Endpoint sem secret para assinar | DLQ; rotacionar a secret e fazer replay |
 | `WEBHOOK_INACTIVE` | 409 | Replay e worker | Replay: endpoint desativado ou removido; worker: só desativado | Desativado: reativar e fazer replay. Removido: sem replay |
-| `WEBHOOK_ROTATION_CONFLICT` | 409 | Rotação | Sobreposição anterior ainda vigente, ou rotação concorrente | Aguardar o fim da sobreposição, ou repetir |
 | `WEBHOOK_DEAD_LETTER_NOT_FOUND` | 404 | Replay | Registro de DLQ inexistente | Corrigir o id |
 | `WEBHOOK_DEAD_LETTER_ALREADY_REPLAYED` | 409 | Replay | Registro já reprocessado | Nenhum; consultar o histórico |
 | `WEBHOOK_DELIVERY_TIMEOUT` | — | Worker | Sem resposta em 10 s | Retry |
@@ -560,10 +553,9 @@ Emitidas como log `webhook_metrics` a cada 60 s pelo worker, calculadas por cons
 
 | Métrica | Definição | Alerta sugerido |
 |---------|-----------|-----------------|
-| `webhook_outbox_oldest_due_age_seconds` | Idade da linha vencida e **não bloqueada** mais antiga, contada de `nextAttemptAt` | acima de 10 s sustentado |
-| `webhook_outbox_blocked_total` | Linhas esperando uma anterior do mesmo pedido | tendência de alta |
+| `webhook_outbox_oldest_due_age_seconds` | Idade da linha vencida mais antiga, contada de `nextAttemptAt` | acima de 10 s sustentado |
 | `webhook_outbox_pending_total` | Linhas não entregues | tendência de alta |
-| `webhook_delivery_latency_seconds` | `deliveredAt - createdAt` em entregas no primeiro envio (p95; inclui espera por bloqueio) | acima de 10 s |
+| `webhook_delivery_latency_seconds` | `deliveredAt - createdAt` em entregas no primeiro envio (p95) | acima de 10 s |
 | `webhook_delivery_attempts_total` | Tentativas por resultado e `errorCode` | salto de falhas |
 | `webhook_dead_letter_total` | Entradas na DLQ no período | qualquer entrada |
 
@@ -608,28 +600,25 @@ Sem tracing distribuído na v1. A trilha de um evento é reconstruída assim: o 
 | FDD-INT-14 | `package.json` | Script `worker` executando o build da nova entry-point, nos moldes de `start`, e variante de desenvolvimento com `tsx watch` |
 | FDD-INT-15 | `tests/setup.ts` | Limpar as quatro tabelas novas no `beforeEach`, antes de `customer` |
 | FDD-INT-16 | `tests/helpers/factories.ts` | Fábrica de endpoint de teste; testes seguem Vitest e Supertest como em `tests/orders.test.ts` |
-| FDD-INT-17 | `src/modules/auth/auth.schemas.ts` | `[P, QA-5]` Se aprovado, `registerSchema` deixa de aceitar `role` |
 
 ## 12. Critérios de aceite técnicos
 
 | ID | Critério |
 |----|----------|
-| FDD-AC-01 | `[P, QA-10]` Mudança de status com assinante cria uma linha de outbox por endpoint interessado; sem assinante, nenhuma |
+| FDD-AC-01 | `[P, FDD-PROP-02]` Mudança de status com assinante cria uma linha de outbox por endpoint interessado; sem assinante, nenhuma |
 | FDD-AC-02 | Falha forçada na inserção da outbox mantém status, histórico e estoque inalterados |
 | FDD-AC-03 | Com worker ativo e receptor saudável, a entrega ocorre em menos de 10 s |
 | FDD-AC-04 | O receptor valida `X-Signature` com a secret do endpoint; secret de outro endpoint não valida |
 | FDD-AC-05 | Receptor que não responde em 10 s gera `WEBHOOK_DELIVERY_TIMEOUT` e reenvio agendado |
 | FDD-AC-06 | `[P, QA-6]` Com relógio controlado, os cinco reenvios seguem 1m/5m/30m/2h/12h e a falha seguinte move o evento à DLQ |
-| FDD-AC-07 | Replay por `ADMIN` reentrega com o mesmo `X-Event-Id` `[P, QA-13]` e registra o usuário; `OPERATOR` recebe `403` |
+| FDD-AC-07 | Replay por `ADMIN` reentrega com o mesmo `X-Event-Id` `[P, FDD-PROP-05]` e registra o usuário; `OPERATOR` recebe `403` |
 | FDD-AC-08 | Cadastro com URL `http` retorna `400 WEBHOOK_INVALID_URL` |
-| FDD-AC-09 | `[P, QA-8]` Após rotação, ambas as secrets validam por 24 h; depois, só a nova |
-| FDD-AC-10 | `[P, QA-7]` Duas transições do mesmo pedido chegam na ordem, mesmo se a primeira precisar de reenvio |
-| FDD-AC-11 | `GET .../deliveries` devolve no máximo 100 itens com resultado, payload, resposta e duração |
-| FDD-AC-12 | Nenhum log contém secret, inclusive quando se força um erro do Prisma nas operações de webhook |
-| FDD-AC-13 | Reiniciar a API não interrompe o worker; reiniciar o worker não perde eventos |
-| FDD-AC-14 | `[P, QA-11]` Evento de endpoint desativado vai à DLQ; de endpoint removido é descartado com log |
-| FDD-AC-15 | `[P, QA-9]` Teste unitário: payload acima de 64 KB lança `WEBHOOK_PAYLOAD_TOO_LARGE`; secret vazia leva à DLQ |
-| FDD-AC-16 | `[P]` URL que resolve para endereço privado é recusada no cadastro e no envio |
+| FDD-AC-09 | Após a rotação, ambas as secrets validam por 24 h |
+| FDD-AC-10 | `GET .../deliveries` devolve no máximo 100 itens com resultado, payload, resposta e duração |
+| FDD-AC-11 | Nenhum log contém secret, inclusive quando se força um erro do Prisma nas operações de webhook |
+| FDD-AC-12 | Reiniciar a API não interrompe o worker; reiniciar o worker não perde eventos |
+| FDD-AC-13 | `[P, FDD-PROP-03]` Evento de endpoint desativado vai à DLQ; de endpoint removido é descartado com log |
+| FDD-AC-14 | `[P, FDD-PROP-01]` Teste unitário: payload acima de 64 KB lança `WEBHOOK_PAYLOAD_TOO_LARGE`; secret vazia leva à DLQ |
 
 Para testar o processador, o cliente HTTP e o relógio são injetados `[P]`, o que dispensa um receptor `https` real.
 
@@ -637,14 +626,18 @@ Para testar o processador, o cliente HTTP e o relógio são injetados `[P]`, o q
 
 | ID | Risco | Prob. | Impacto | Mitigação |
 |----|-------|-------|---------|-----------|
-| FDD-RISK-01 | Sem vínculo usuário-customer, um autenticado gere webhooks e lê entregas de qualquer customer; e o registro público aceita `role: ADMIN` (`src/modules/auth/auth.schemas.ts`), o que anula o controle do replay | Média | Alto | Proposta de pré-requisito de deploy (QA-5): tirar `role` do registro público e, além disso, vincular usuário a customer ou restringir configuração, rotação e histórico a `ADMIN` (muda os status `403` dos contratos) |
-| FDD-RISK-02 | SSRF pela URL cadastrada | Média | Alto | FDD-FLUXO-06, validado na revisão de segurança |
+| FDD-RISK-01 | Sem vínculo usuário-customer, um autenticado gere webhooks e lê entregas de qualquer customer; e o registro público aceita `role: ADMIN` (`src/modules/auth/auth.schemas.ts`), o que enfraquece o controle do replay | Média | Alto | Sugestão, não aprovada (RFC, QA-5): rever o `role` no registro público e o vínculo entre usuário e customer. A v1 segue o decidido: CRUD para qualquer role autenticada |
+| FDD-RISK-02 | URL cadastrada usada para alcançar endereços internos (SSRF) | Média | Alto | Sugestão à revisão de segurança (nota abaixo) |
 | FDD-RISK-03 | Endpoint lento atrasa os demais no worker sequencial | Média | Médio | Timeout de 10 s, métrica de latência, revisar concorrência entre pedidos distintos |
 | FDD-RISK-04 | Publicação alonga a transação além do limite padrão do Prisma | Baixa | Alto | Uma leitura e poucas inserções; teste com vários endpoints |
 | FDD-RISK-05 | Secret recuperável no banco | Baixa | Alto | Revisão de Sofia decide proteção em repouso; redação em logs |
 | FDD-RISK-06 | Crescimento da outbox e do histórico sem arquivamento | Alta | Médio | Índices; definir dono do arquivamento |
 | FDD-RISK-07 | Duas instâncias do worker por engano no deploy quebram a ordem e duplicam envios | Baixa | Médio | Garantir réplica única na implantação |
-| FDD-RISK-08 | Evento bloqueado atrás de um reenvio longo do mesmo pedido | Média | Médio | Custo proposto em favor da ordem (QA-7); a DLQ libera a fila |
+| FDD-RISK-08 | O reenvio pode reordenar: um evento posterior do mesmo pedido chega antes de um anterior em backoff | Média | Médio | Sem mecanismo na v1. A ordem foi registrada como limitação conhecida, só por `order_id` e com worker único ([09:13] Larissa); o efeito do reenvio não foi discutido (RFC, QA-7). O cliente tem o `timestamp` no corpo |
 | FDD-RISK-09 | `changeStatus` lê o pedido sem lock e atualiza sem condicionar ao status lido: duas requisições simultâneas podem passar por `canTransition` e gerar dois eventos com o mesmo `from_status` (defeito preexistente que o webhook torna visível) | Baixa | Médio | Avaliar `updateMany` condicionado a `status: from`, com erro de conflito, junto da integração |
 
 A probabilidade e o impacto são estimativas desta redação.
+
+**Destino da URL (sugestão, não é requisito):** a reunião exigiu apenas `https` ([09:23] Sofia). Sugerimos à revisão de
+segurança de Sofia ([09:46] Sofia) avaliar restrições a endereços internos, o tratamento de redirecionamentos e o
+limite do tamanho da resposta guardada no histórico.

@@ -16,8 +16,7 @@ Propomos webhooks **outbound** para avisar clientes B2B quando o status de um pe
 **outbox no MySQL**, na mesma transação da mudança de status; um **worker em processo separado**, em polling de 2 s,
 entrega por HTTPS com assinatura **HMAC-SHA256** e secret por endpoint. A garantia é **at-least-once**, com
 deduplicação pelo cliente via `X-Event-Id`. Falhas são reenviadas com backoff e, esgotadas as tentativas, vão para uma
-**DLQ** com replay manual. Estimativa: três sprints, incluindo a revisão de segurança. **Propomos um bloqueio de
-deploy**, a aprovar pelos revisores: o sistema não vincula usuários a customers (QA-5).
+**DLQ** com replay manual. Estimativa: três sprints, incluindo a revisão de segurança.
 
 ## Contexto e problema
 
@@ -44,8 +43,8 @@ de terceiros e sem perder eventos.
 1. **RFC-PROP-01** **Captura.** `changeStatus` publica o evento usando a transação em curso. Só há evento se algum endpoint do customer
    assina o novo status; o payload é gravado já renderizado.
 2. **RFC-PROP-02** **Entrega.** Um worker lê os pendentes por ordem de criação e faz o POST, com timeout de 10 s. A ordem vale **apenas
-   por pedido e enquanto houver um único worker; não há ordem global** ([09:13] Larissa). Reenvios ameaçam até essa
-   ordem (QA-7).
+   por pedido e enquanto houver um único worker; não há ordem global** ([09:13] Larissa). Um reenvio pode
+   reordenar (QA-7).
 3. **RFC-PROP-03** **Falhas.** Backoff crescente de 1 minuto a 12 horas; depois, DLQ com replay manual.
 4. **RFC-PROP-04** **Confiança.** URL `https`, assinatura do corpo, secret por endpoint com rotação e sobreposição de 24 h, teto de
    64 KB por payload.
@@ -76,42 +75,40 @@ dados e fluxos estão no [FDD](FDD.md).
 | RFC-QA-1 | Rate limiting de saída (ex.: 50 mudanças em um minuto) | Observar e implementar se virar problema | [09:38] Diego, [09:39] Larissa |
 | RFC-QA-2 | Aviso por email quando o webhook falha repetidamente | Adiado: talvez na próxima fase, após medir o impacto | [09:37] Marcos, [09:37] Larissa |
 | RFC-QA-3 | Como escalar para vários workers sem perder a ordem | Adiado; partição por `order_id` ou lock pessimista foram citados | [09:13] Diego |
-| RFC-QA-4 | Endurecer a autorização da configuração | Na v1 vale qualquer role autenticada; endurecer depois (ver a proposta em QA-5) | [09:37] Sofia |
+| RFC-QA-4 | Endurecer a autorização da configuração | Na v1 vale qualquer role autenticada; endurecer depois | [09:37] Sofia |
 
 ### Lacunas encontradas na redação (decisão pedida aos revisores)
 
 | ID | Lacuna | Proposta para discussão | Quem decide |
 |----|--------|-------------------------|-------------|
-| RFC-QA-5 | **Proposta de bloqueio.** Não há vínculo entre usuário e customer; o `customer_id` vem no body ou no path ([09:32] Larissa), e o registro público aceita `role: ADMIN` (`src/modules/auth/auth.schemas.ts`) | Antes do deploy, em qualquer caso tirar `role` do registro público; além disso, vincular usuário a customer, ou restringir configuração, rotação e histórico a `ADMIN` (revisaria [09:37] Sofia) | Sofia, Larissa, Marcos |
+| RFC-QA-5 | Não há vínculo entre usuário e customer; o `customer_id` vem no body ou no path ([09:32] Larissa), e o registro público aceita `role: ADMIN` (`src/modules/auth/auth.schemas.ts`) | Tratar como risco. Sugestão: rever o `role` no registro público e, mais adiante, o vínculo usuário-customer; a v1 segue o decidido em [09:37] Sofia | Sofia, Larissa, Marcos |
 | RFC-QA-6 | As 5 tentativas incluem o envio original? [09:17] Diego (cinco intervalos, ~15 h) aponta que não; "total 5 tentativas" ([09:48] Larissa) aponta que sim, e então o intervalo de 12 h nunca é usado | 1 envio + 5 reenvios | Diego, Larissa |
-| RFC-QA-7 | Um reenvio permite que um evento posterior ultrapasse o anterior do mesmo pedido | Segurar os posteriores daquele pedido e endpoint; custo: atraso de até ~15 h, e o replay ainda reordena | Diego, Marcos |
-| RFC-QA-8 | Como assinar durante as 24 h de sobreposição, e como revogar de imediato uma secret vazada | Enviar assinaturas das duas secrets e recusar nova rotação durante a sobreposição; custo: uma secret vazada não pode ser trocada de novo nesse intervalo. Revogação imediata fica a decidir | Sofia |
-| RFC-QA-9 | Onde aplicar o teto de 64 KB: na inserção (desfaz a mudança de status) ou no envio (vai para a DLQ) | Na inserção, pois o payload sem itens fica muito abaixo do teto | Bruno, Sofia |
-| RFC-QA-10 | Uma linha de outbox por endpoint, cada uma com seu `X-Event-Id`? | Sim | Diego, Bruno |
-| RFC-QA-11 | O que fazer com eventos já enfileirados de um endpoint desativado ou removido | Desativado: enviar à DLQ; removido: descartar | Marcos, Bruno |
-| RFC-QA-12 | `customer_id` no body ou no path | Body na criação, query na listagem | Bruno |
-| RFC-QA-13 | No replay, o evento mantém o `X-Event-Id` e zera as tentativas? | Sim para ambos | Diego |
-| RFC-QA-14 | Que resposta do cliente confirma a entrega? Só o timeout foi discutido ([09:42] Diego) | Somente 2xx; o resto é reenviado | Diego, Bruno |
+| RFC-QA-7 | O efeito do reenvio sobre a ordem não foi discutido: um evento posterior pode ultrapassar o anterior do mesmo pedido | Aceitar na v1; segurar os posteriores atrasaria até ~15 h e furaria os 10 s ([09:02] Marcos) | Diego, Marcos |
+| RFC-QA-8 | Como assinar com as duas secrets nas 24 h, o que fazer com nova rotação nesse intervalo (ou concorrente) e como revogar uma secret vazada | `X-Signature: sha256=<nova>,sha256=<anterior>`; recusar a nova rotação com `409 WEBHOOK_ROTATION_CONFLICT`, ao custo de não trocar de novo no intervalo; revogação a decidir | Sofia |
+
+Propostas menores de implementação, também a confirmar (teto de 64 KB, granularidade da outbox, eventos de endpoint
+desativado ou removido, `customer_id`, replay e critério de sucesso), estão no [FDD](FDD.md), seção 5.6.
 
 ## Impacto e riscos
 
-**Sistema existente:** chamada nova dentro de `changeStatus`; tabelas novas em `prisma/schema.prisma`; módulo
-registrado em `src/app.ts` e `src/routes/index.ts`; script novo em `package.json` e um segundo processo para implantar; se QA-5 for aprovada, muda também
-`src/modules/auth/auth.schemas.ts`.
-Os payloads dos endpoints atuais não mudam, mas `PATCH /api/v1/orders/:id/status` passa a poder falhar por causa da
-publicação do evento.
+**Sistema existente:** a mudança de status passa a publicar o evento na mesma transação; entram tabelas novas, um
+módulo registrado na API e um segundo processo a implantar. Os payloads dos endpoints atuais não mudam, mas
+`PATCH /api/v1/orders/:id/status` passa a poder falhar por causa da publicação.
 
 | ID | Risco | Severidade | Mitigação proposta |
 |----|-------|------------|--------------------|
-| RFC-RISK-01 | Usuário autenticado (o registro é público) cadastra a própria URL para o `customer_id` de outro e recebe os eventos dele | Alta | QA-5 resolvida antes do deploy |
-| RFC-RISK-02 | URL fornecida pelo usuário faz o worker alcançar endereços internos, e o histórico devolve a resposta (análise) | Alta | Bloquear destinos privados, não seguir redirecionamentos, truncar a resposta guardada; validar com Sofia |
-| RFC-RISK-03 | Vazamento de secret; ela precisa ficar recuperável no banco e, após rotação, vale mais 24 h | Alta | Redigir `secret` nos logs (`src/shared/logger/index.ts` não cobre), proteção em repouso, revogação imediata (QA-8) |
-| RFC-RISK-04 | Defeito ou demora na publicação derruba a mudança de status, por desenho ([09:40] Bruno); a transação interativa do Prisma tem tempo limite | Média | Publicação com uma leitura e inserções; testes do `changeStatus` com e sem assinantes |
+| RFC-RISK-01 | Usuário autenticado (o registro é público) cadastra a própria URL para o `customer_id` de outro e recebe os eventos dele | Alta | Sem mitigação decidida; sugestão em QA-5 |
+| RFC-RISK-02 | URL fornecida pelo usuário faz o worker alcançar endereços internos (análise) | Alta | Sugerir à revisão de segurança de Sofia ([09:46] Sofia) |
+| RFC-RISK-03 | Vazamento de secret; ela precisa ficar recuperável e, após rotação, vale mais 24 h | Alta | Ocultar nos logs, proteger em repouso, decidir revogação (QA-8) |
+| RFC-RISK-04 | Defeito ou demora na publicação derruba a mudança de status, por desenho ([09:40] Bruno) | Média | Publicação mínima na transação; testes com e sem assinantes |
 | RFC-RISK-05 | Endpoint lento consome o worker único e fura os 10 s | Média | Medir latência por endpoint; revisar QA-3 se ocorrer |
-| RFC-RISK-06 | Worker parado ou evento preso em "processando" após queda | Média | Recuperar linhas órfãs a cada ciclo do worker; alertar pela ausência do sinal periódico do worker e pela idade do pendente vencido mais antigo |
+| RFC-RISK-06 | Worker parado, ou evento interrompido por uma queda | Média | Recuperar eventos interrompidos e alertar quando o worker parar |
 | RFC-RISK-07 | `X-Timestamp` não é assinado: o cliente não consegue confiar nele contra replay | Baixa | Documentar; Sofia decide se entra na assinatura |
 | RFC-RISK-08 | Cliente não deduplica | Média | Destaque no portal de desenvolvedor ([09:26] Marcos) |
 | RFC-RISK-09 | Prazo: a Atlas pediu fim de novembro ([09:45] Marcos), antes "fim do trimestre" ([09:00] Marcos). Sem a data da reunião não se pode comparar com a estimativa; se for novembro de 2026, já passou na data deste RFC | Alta | Marcos confirmar a data com o cliente ([09:47] Marcos); agendar os dois dias úteis de revisão de segurança ([09:46] Sofia) |
+
+**Destino da URL:** a reunião exigiu apenas `https` ([09:23] Sofia). Sugerimos à revisão de segurança de Sofia
+([09:46] Sofia) avaliar restrições adicionais ao destino; nada disso é requisito desta versão.
 
 ## Decisões relacionadas
 
@@ -125,5 +122,5 @@ publicação do evento.
 
 ## O que pedimos aos revisores
 
-Decidir QA-5 a QA-14. Bruno e Diego na sessão de revisão do design ([09:50] Larissa); Sofia, em QA-5, QA-8 e QA-9, antes
-ou durante a revisão de segurança; Marcos, em QA-5, QA-7, QA-11 e no prazo.
+Decidir QA-5 a QA-8. Bruno e Diego na sessão de revisão do design ([09:50] Larissa); Sofia, em QA-5 e QA-8, antes
+ou durante a revisão de segurança; Marcos, em QA-5, QA-7 e no prazo.
