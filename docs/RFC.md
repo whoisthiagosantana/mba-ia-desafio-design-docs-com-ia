@@ -16,8 +16,8 @@ Propomos webhooks **outbound** para avisar clientes B2B quando o status de um pe
 **outbox no MySQL**, na mesma transação da mudança de status; um **worker em processo separado**, em polling de 2 s,
 entrega por HTTPS com assinatura **HMAC-SHA256** e secret por endpoint. A garantia é **at-least-once**, com
 deduplicação pelo cliente via `X-Event-Id`. Falhas são reenviadas com backoff e, esgotadas as tentativas, vão para uma
-**DLQ** com replay manual. Tudo segue os padrões já usados no projeto. Estimativa: três sprints, incluindo a revisão
-de segurança.
+**DLQ** com replay manual. Estimativa: três sprints, incluindo a revisão de segurança. **Há um ponto bloqueante antes
+do deploy:** o sistema não vincula usuários a customers (QA-5).
 
 ## Contexto e problema
 
@@ -27,79 +27,88 @@ concorrente ([09:00] Marcos). "Tempo real", para eles, é abaixo de 10 segundos 
 
 A aplicação não tem eventos, filas nem notificação externa. A mudança de status é uma transação única no
 `OrderService` (`src/modules/orders/order.service.ts`), regida pela máquina de estados de
-`src/modules/orders/order.status.ts`. O desafio é notificar sem acoplar a saúde dessa transação à disponibilidade de
-sistemas de terceiros e sem perder eventos.
+`src/modules/orders/order.status.ts`. O desafio é notificar sem acoplar essa transação à disponibilidade de sistemas
+de terceiros e sem perder eventos.
 
 ## Proposta técnica
 
 ```text
- API (processo atual)                          Worker (processo novo)
- changeStatus ── transação MySQL ──┐          ┌── polling 2 s ──> POST https do cliente
-   orders, order_status_history,   │          │      assinado com HMAC-SHA256
-   estoque, webhook_outbox  <──────┴──────────┘      falhou: backoff
-                                                     esgotou: webhook_dead_letter
- API de configuração, histórico e replay (ADMIN) <─────────┘
+ API (processo atual)                            Worker (processo novo, instância única)
+ changeStatus ─ transação MySQL ─> webhook_outbox <─ lê a cada 2 s ─┐
+   (pedido, histórico, estoque)                                     ├─> POST https assinado ─> cliente
+                                   registro de entregas <───────────┤
+                                   webhook_dead_letter  <───────────┘ (tentativas esgotadas)
+ API: configuração e histórico (autenticada) · replay da DLQ (ADMIN)
 ```
 
-1. **Captura.** `changeStatus` chama uma função de publicação que usa a transação em curso. Só há evento se algum
-   endpoint do customer assina o novo status; o payload é gravado já renderizado.
-2. **Entrega.** Um único worker lê os pendentes em ordem de criação e faz o POST, com timeout de 10 s.
-3. **Falhas.** Backoff de 1 min, 5 min, 30 min, 2 h e 12 h; depois, DLQ com replay manual restrito a `ADMIN`.
-4. **Confiança.** URL `https`, assinatura do corpo, secret própria de cada endpoint, rotação com 24 h de sobreposição,
-   payload limitado a 64 KB.
-5. **Autoatendimento por API.** Cadastro, edição, remoção, listagem, rotação de secret e histórico de entregas.
-6. **Encaixe no código.** Módulo `webhooks` em `src/modules/`, reaproveitando erros, logger, validação e
-   autenticação existentes.
+1. **Captura.** `changeStatus` publica o evento usando a transação em curso. Só há evento se algum endpoint do customer
+   assina o novo status; o payload é gravado já renderizado.
+2. **Entrega.** Um worker lê os pendentes por ordem de criação e faz o POST, com timeout de 10 s. A ordem vale **apenas
+   por pedido e enquanto houver um único worker; não há ordem global** ([09:13] Larissa). Reenvios ameaçam até essa
+   ordem (QA-7).
+3. **Falhas.** Backoff crescente de 1 minuto a 12 horas; depois, DLQ com replay manual.
+4. **Confiança.** URL `https`, assinatura do corpo, secret por endpoint com rotação e sobreposição de 24 h, teto de
+   64 KB por payload.
+5. **Uso por API.** Configuração dos endpoints, rotação de secret e histórico de entregas, sem interface gráfica.
+6. **Encaixe no código.** Módulo `webhooks` em `src/modules/`, reaproveitando erros, logger, validação e autenticação.
 
 Fora desta fase: webhooks de entrada, aviso por email, dashboard visual e arquivamento da outbox. Contratos, modelo de
 dados e fluxos estão no [FDD](FDD.md).
 
 ## Alternativas consideradas
 
-| Alternativa | Atrativo | Por que foi descartada (trade-off) | Origem |
-|-------------|----------|------------------------------------|--------|
-| Disparo síncrono no `changeStatus` | Entrega imediata, sem peças novas | Cliente lento trava mudanças de status; cliente fora do ar forçaria rollback do pedido | [09:04] Bruno, [09:06] Diego |
-| Redis Streams ou fila externa | Mecanismo próprio de consumo | Infraestrutura nova para um time pequeno; overengineering | [09:07] Larissa, [09:07] Diego |
-| Trigger no banco para acordar o worker | Reação mais rápida que polling | MySQL não avisa processo externo; exigiria improviso | [09:09] Diego |
-| Retry indefinido ou apenas 3 tentativas | Nunca desistir, ou desistir cedo | O primeiro deixa eventos pendurados; o segundo não cobre quedas de horas | [09:15] Diego, [09:16] Diego |
-| Exactly-once | Cliente nunca vê duplicata | Exige coordenação dos dois lados | [09:25] Diego |
-| Secret global | Gestão mais simples | Um vazamento compromete todos os clientes | [09:21] Sofia |
+| Alternativa | Trade-off que levou ao descarte | Origem | Decisão |
+|-------------|---------------------------------|--------|---------|
+| Disparo síncrono no `changeStatus` | Seria imediato, mas um cliente lento travaria mudanças de status e um cliente fora do ar forçaria desfazer o pedido | [09:04] Bruno, [09:06] Diego | [ADR-001](adrs/ADR-001-outbox-no-mysql.md) |
+| Redis Streams ou similar | Evitaria uma outbox própria, mas exige infraestrutura nova para um time pequeno | [09:07] Larissa, [09:07] Diego | [ADR-001](adrs/ADR-001-outbox-no-mysql.md) |
+| Trigger no banco para acordar o worker | Seria mais reativo, mas o MySQL não avisa processo externo | [09:09] Bruno, [09:09] Diego | [ADR-005](adrs/ADR-005-worker-separado-em-polling.md) |
+| Retry indefinido | Nunca desiste, mas deixa eventos pendurados para sempre | [09:15] Diego | [ADR-002](adrs/ADR-002-retry-com-backoff-exponencial-e-dlq.md) |
+| Apenas 3 tentativas | Falha mais cedo, mas não cobre indisponibilidades de horas | [09:16] Bruno, [09:16] Diego | [ADR-002](adrs/ADR-002-retry-com-backoff-exponencial-e-dlq.md) |
+| Exactly-once | Sem duplicatas, ao custo de coordenação dos dois lados | [09:25] Diego | [ADR-004](adrs/ADR-004-entrega-at-least-once-com-x-event-id.md) |
+| Renderizar o payload só no envio | Dados atuais, mas o evento deixa de refletir o momento da mudança | [09:52] Larissa | [ADR-007](adrs/ADR-007-snapshot-do-payload-e-filtro-na-insercao.md) |
 
 ## Questões em aberto
 
-### Levantadas na reunião e adiadas ou não decididas
+### Levantadas na reunião e adiadas ou não fechadas
 
 | ID | Questão | Situação | Origem |
 |----|---------|----------|--------|
-| QA-1 | Rate limiting de saída por cliente (ex.: 50 mudanças em um minuto) | Observar em produção e decidir depois | [09:38] Diego, [09:39] Larissa |
-| QA-2 | Aviso por email quando o webhook falha repetidamente | Talvez na próxima fase, depois de medir o impacto | [09:37] Marcos, [09:37] Larissa |
-| QA-3 | Escalar para vários workers sem perder a ordem (partição por `order_id` ou lock pessimista) | Problema futuro | [09:13] Diego |
-| QA-4 | Restringir quem pode gerir configurações de webhook | Hoje qualquer usuário autenticado; endurecer mais para frente | [09:37] Sofia |
-| QA-5 | Arquivamento das linhas entregues (cerca de 30 dias) | Fora do escopo; sem responsável | [09:08] Diego |
+| QA-1 | Rate limiting de saída (ex.: 50 mudanças em um minuto) | Observar e implementar se virar problema | [09:38] Diego, [09:39] Larissa |
+| QA-2 | Aviso por email quando o webhook falha repetidamente | Adiado: talvez na próxima fase, após medir o impacto | [09:37] Marcos, [09:37] Larissa |
+| QA-3 | Como escalar para vários workers sem perder a ordem | Adiado; partição por `order_id` ou lock pessimista foram citados | [09:13] Diego |
+| QA-4 | Endurecer a autorização da configuração | Na v1 vale qualquer role autenticada; endurecer depois | [09:37] Sofia |
 
-### Lacunas encontradas ao redigir (pedimos decisão dos revisores)
+### Lacunas encontradas na redação (decisão pedida aos revisores)
 
 | ID | Lacuna | Proposta para discussão | Quem decide |
 |----|--------|-------------------------|-------------|
-| QA-6 | "5 tentativas" inclui o envio original? | Não: 1 envio + 5 reenvios ([09:17] Diego) | Diego, Larissa |
-| QA-7 | Reenvio permite que um evento posterior ultrapasse o anterior do mesmo pedido | Segurar os posteriores daquele pedido e endpoint até o anterior ser entregue ou ir à DLQ | Diego, Marcos |
-| QA-8 | Qual secret assina durante as 24 h de sobreposição | Enviar as duas assinaturas em `X-Signature` | Sofia |
-| QA-9 | Um endpoint lento pode atrasar todos e furar os 10 s | Manter envio sequencial na v1 e medir | Diego, Bruno |
-| QA-10 | Payload acima de 64 KB detectado dentro da transação desfaz a mudança de status | Aceitar, pois o payload sem itens fica muito abaixo do teto | Bruno, Sofia |
-| QA-11 | Não há vínculo entre usuário e customer, e o registro público aceita `role: ADMIN` (`src/modules/auth/auth.schemas.ts`) | Revisar antes do deploy; é anterior a esta feature, mas enfraquece o controle do replay | Sofia, Larissa |
+| QA-5 | **Bloqueante.** Não há vínculo entre usuário e customer; o `customer_id` vem no body ou no path ([09:32] Larissa), e o registro público aceita `role: ADMIN` (`src/modules/auth/auth.schemas.ts`) | Antes do deploy: tirar `role` do registro público e vincular usuário a customer, ou restringir a configuração a `ADMIN` (revisaria [09:37] Sofia) | Sofia, Larissa, Marcos |
+| QA-6 | As 5 tentativas incluem o envio original? [09:17] Diego (cinco intervalos, ~15 h) aponta que não; "total 5 tentativas" ([09:48] Larissa) aponta que sim, e então o intervalo de 12 h nunca é usado | 1 envio + 5 reenvios | Diego, Larissa |
+| QA-7 | Um reenvio permite que um evento posterior ultrapasse o anterior do mesmo pedido | Segurar os posteriores daquele pedido e endpoint; custo: atraso de até ~15 h, e o replay ainda reordena | Diego, Marcos |
+| QA-8 | Como assinar durante as 24 h de sobreposição, e como revogar de imediato uma secret vazada | Enviar assinaturas das duas secrets; revogação imediata fica a decidir | Sofia |
+| QA-9 | Onde aplicar o teto de 64 KB: na inserção (desfaz a mudança de status) ou no envio (vai para a DLQ) | Na inserção, pois o payload sem itens fica muito abaixo do teto | Bruno, Sofia |
+| QA-10 | Uma linha de outbox por endpoint, cada uma com seu `X-Event-Id`? | Sim | Diego, Bruno |
+| QA-11 | O que fazer com eventos já enfileirados de um endpoint desativado ou removido | Desativado: enviar à DLQ; removido: descartar | Marcos, Bruno |
+| QA-12 | `customer_id` no body ou no path | Body na criação, query na listagem | Bruno |
 
 ## Impacto e riscos
 
-**Impacto no sistema existente:** uma chamada nova dentro de `changeStatus`, tabelas novas em `prisma/schema.prisma`,
-rotas novas em `src/routes/index.ts` e um segundo processo para implantar. O contrato dos endpoints atuais não muda.
+**Sistema existente:** chamada nova dentro de `changeStatus`; tabelas novas em `prisma/schema.prisma`; módulo
+registrado em `src/app.ts` e `src/routes/index.ts`; script novo em `package.json` e um segundo processo para implantar.
+Os payloads dos endpoints atuais não mudam, mas `PATCH /api/v1/orders/:id/status` passa a poder falhar por causa da
+publicação do evento.
 
-| Risco | Efeito | Mitigação |
-|-------|--------|-----------|
-| Defeito na publicação do evento | Mudanças de status passam a falhar, por desenho transacional ([09:40] Bruno) | Função pequena, testes de integração do `changeStatus` com e sem assinantes |
-| Worker parado | Eventos acumulam; nada é perdido, mas nada chega | Alerta pela idade do pendente mais antigo |
-| Vazamento de secret | Terceiros forjam notificações a um endpoint | Secret por endpoint, rotação, redação em logs, revisão de segurança |
-| Cliente não deduplica | Processamento duplicado do lado dele | Destaque no portal de desenvolvedor ([09:26] Marcos) |
-| Prazo | A Atlas quer a entrega até o fim de novembro ([09:45] Marcos); a estimativa é de três sprints ([09:47] Larissa) sem folga aparente | Confirmar datas com o cliente e agendar cedo os dois dias de revisão de segurança ([09:46] Sofia) |
+| Risco | Severidade | Mitigação proposta |
+|-------|------------|--------------------|
+| Usuário autenticado (o registro é público) cadastra a própria URL para o `customer_id` de outro e recebe os eventos dele | Alta | QA-5 resolvida antes do deploy |
+| URL fornecida pelo usuário faz o worker alcançar endereços internos, e o histórico devolve a resposta (análise) | Alta | Bloquear destinos privados, não seguir redirecionamentos, truncar a resposta guardada; validar com Sofia |
+| Vazamento de secret; ela precisa ficar recuperável no banco e, após rotação, vale mais 24 h | Alta | Redigir `secret` nos logs (`src/shared/logger/index.ts` não cobre), proteção em repouso, revogação imediata (QA-8) |
+| Defeito ou demora na publicação derruba a mudança de status, por desenho ([09:40] Bruno); a transação interativa do Prisma tem tempo limite | Média | Publicação com uma leitura e inserções; testes do `changeStatus` com e sem assinantes |
+| Endpoint lento consome o worker único e fura os 10 s | Média | Medir latência por endpoint; revisar QA-3 se ocorrer |
+| Worker parado ou evento preso em "processando" após queda | Média | Recuperar na inicialização; acompanhar a idade do pendente mais antigo vencido |
+| `X-Timestamp` não é assinado: o cliente não consegue confiar nele contra replay | Baixa | Documentar; Sofia decide se entra na assinatura |
+| Cliente não deduplica | Média | Destaque no portal de desenvolvedor ([09:26] Marcos) |
+| Prazo: a Atlas pediu fim de novembro ([09:45] Marcos), antes "fim do trimestre" ([09:00] Marcos). Sem a data da reunião não se pode comparar com a estimativa; se for novembro de 2026, já passou na data deste RFC | Alta | Marcos confirmar a data com o cliente ([09:47] Marcos); agendar os dois dias úteis de revisão de segurança ([09:46] Sofia) |
 
 ## Decisões relacionadas
 
@@ -113,5 +122,5 @@ rotas novas em `src/routes/index.ts` e um segundo processo para implantar. O con
 
 ## O que pedimos aos revisores
 
-Confirmar ou rejeitar as propostas de QA-6 a QA-11 antes do início da implementação. Larissa marcará a sessão de
-revisão com Bruno e Diego ([09:50] Larissa).
+Decidir QA-5 a QA-12. Bruno e Diego na sessão de revisão do design ([09:50] Larissa); Sofia, em QA-5, QA-8 e QA-9, antes
+ou durante a revisão de segurança; Marcos, em QA-5, QA-7, QA-11 e no prazo.
