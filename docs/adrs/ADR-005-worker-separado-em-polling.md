@@ -46,7 +46,8 @@ Mais vazão. **Adiada**: perderia a ordenação; se for necessário, particionar
 - O polling acrescenta até 2 s de espera a cada evento, aceitos ([09:10] Larissa), e consulta o banco mesmo sem
   trabalho.
 - (Análise) Worker parado interrompe todas as entregas sem afetar o `GET /health` de `src/app.ts`, que é só da API;
-  a parada precisa ser detectada pela idade do evento pendente mais antigo.
+  a parada precisa ser detectada pela ausência de sinal periódico do próprio worker, e a fila atrasada, pela idade do
+  evento vencido mais antigo.
 - (Análise) Queda no meio de um envio deixa o evento em "processando"; é preciso que o worker o recupere.
 - (Análise) O `shutdown` de `src/server.ts`, usado como molde, chama `process.exit(0)`; o worker precisa antes esperar
   o envio em andamento.

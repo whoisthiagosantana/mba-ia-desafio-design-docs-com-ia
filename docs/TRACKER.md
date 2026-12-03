@@ -111,7 +111,7 @@ CODIGO (16.5%).
 | PRD-TEST-04 | docs/PRD.md | Teste | Revisão de segurança | TRANSCRICAO | [09:46] Sofia |
 | PRD-TEST-05 | docs/PRD.md | Teste | Suíte existente como regressão | CODIGO | `tests/setup.ts` |
 | PRD-TEST-06 | docs/PRD.md | Teste | Validação gradual com um cliente (proposta) | TRANSCRICAO | [09:00] Marcos |
-| RFC-PROP-01 | docs/RFC.md | Decisão | Captura do evento na transação, só se houver assinante | TRANSCRICAO | [09:40] Bruno |
+| RFC-PROP-01 | docs/RFC.md | Decisão | Captura do evento na transação | TRANSCRICAO | [09:40] Bruno |
 | RFC-PROP-02 | docs/RFC.md | Decisão | Worker único em ordem de criação, timeout de 10 s | TRANSCRICAO | [09:13] Larissa |
 | RFC-PROP-03 | docs/RFC.md | Decisão | Backoff crescente e DLQ com replay manual | TRANSCRICAO | [09:18] Diego |
 | RFC-PROP-04 | docs/RFC.md | Decisão | https, assinatura, secret por endpoint e teto de 64 KB | TRANSCRICAO | [09:22] Sofia |
@@ -160,9 +160,9 @@ CODIGO (16.5%).
 | FDD-EXC-05 | docs/FDD.md | Fora de escopo | Arquivamento da outbox | TRANSCRICAO | [09:08] Diego |
 | FDD-EXC-06 | docs/FDD.md | Fora de escopo | Múltiplos workers | TRANSCRICAO | [09:13] Diego |
 | FDD-EXC-07 | docs/FDD.md | Fora de escopo | Exactly-once | TRANSCRICAO | [09:25] Diego |
-| FDD-COMP-01 | docs/FDD.md | Decisão | Módulo novo webhooks e entry-point do worker | TRANSCRICAO | [09:27] Bruno |
+| FDD-COMP-01 | docs/FDD.md | Decisão | Módulo novo webhooks e entry-point do worker | TRANSCRICAO | [09:28] Bruno |
 | FDD-DADOS-01 | docs/FDD.md | Modelo de dados | webhook_endpoints: url, secret, customer, status e ativo | TRANSCRICAO | [09:21] Bruno |
-| FDD-DADOS-02 | docs/FDD.md | Modelo de dados | webhook_outbox com status e índices; id UUID | TRANSCRICAO | [09:08] Diego |
+| FDD-DADOS-02 | docs/FDD.md | Modelo de dados | webhook_outbox com status e índices | TRANSCRICAO | [09:08] Diego |
 | FDD-DADOS-03 | docs/FDD.md | Modelo de dados | webhook_deliveries para o histórico | TRANSCRICAO | [09:34] Marcos |
 | FDD-DADOS-04 | docs/FDD.md | Modelo de dados | webhook_dead_letter com payload, motivo e timestamp | TRANSCRICAO | [09:18] Diego |
 | FDD-FLUXO-01 | docs/FDD.md | Fluxo | Criação do evento na outbox via publishWebhookEvent(tx) | TRANSCRICAO | [09:41] Bruno |
@@ -177,8 +177,8 @@ CODIGO (16.5%).
 | FDD-CONTRATO-04 | docs/FDD.md | Contrato | DELETE /api/v1/webhooks/:id | TRANSCRICAO | [09:33] Bruno |
 | FDD-CONTRATO-05 | docs/FDD.md | Contrato | POST rotate-secret (caminho proposto) | TRANSCRICAO | [09:21] Sofia |
 | FDD-CONTRATO-06 | docs/FDD.md | Contrato | GET /api/v1/webhooks/:id/deliveries, últimas 100 | TRANSCRICAO | [09:34] Marcos |
-| FDD-CONTRATO-07 | docs/FDD.md | Contrato | POST replay de DLQ, role ADMIN | TRANSCRICAO | [09:35] Diego |
-| FDD-CONTRATO-08 | docs/FDD.md | Contrato | Requisição ao cliente: headers e payload | TRANSCRICAO | [09:44] Diego |
+| FDD-CONTRATO-07 | docs/FDD.md | Contrato | POST replay de DLQ, role ADMIN | TRANSCRICAO | [09:36] Sofia |
+| FDD-CONTRATO-08 | docs/FDD.md | Contrato | Requisição ao cliente: headers | TRANSCRICAO | [09:44] Diego |
 | FDD-ERR-01 | docs/FDD.md | Código de erro | WEBHOOK_NOT_FOUND | TRANSCRICAO | [09:28] Bruno |
 | FDD-ERR-02 | docs/FDD.md | Código de erro | WEBHOOK_CUSTOMER_NOT_FOUND | CODIGO | `src/modules/orders/order.service.ts` |
 | FDD-ERR-03 | docs/FDD.md | Código de erro | WEBHOOK_INVALID_URL | TRANSCRICAO | [09:28] Bruno |
@@ -258,7 +258,7 @@ CODIGO (16.5%).
 | ADR-001-CON-02 | docs/adrs/ADR-001-outbox-no-mysql.md | Trade-off | Entrega deixa de ser imediata e depende do worker | TRANSCRICAO | [09:06] Diego |
 | ADR-001-CON-03 | docs/adrs/ADR-001-outbox-no-mysql.md | Trade-off | Tabela cresce; arquivamento fora do escopo | TRANSCRICAO | [09:08] Diego |
 | ADR-001-CON-04 | docs/adrs/ADR-001-outbox-no-mysql.md | Trade-off | MySQL transacional recebe consulta do worker a cada 2 s | TRANSCRICAO | [09:09] Diego |
-| ADR-002 | docs/adrs/ADR-002-retry-com-backoff-exponencial-e-dlq.md | Decisão | 5 tentativas com backoff 1m/5m/30m/2h/12h, depois DLQ em tabela separada | TRANSCRICAO | [09:17] Larissa |
+| ADR-002 | docs/adrs/ADR-002-retry-com-backoff-exponencial-e-dlq.md | Decisão | 5 tentativas com backoff 1m/5m/30m/2h/12h, depois DLQ | TRANSCRICAO | [09:17] Larissa |
 | ADR-002-ALT-01 | docs/adrs/ADR-002-retry-com-backoff-exponencial-e-dlq.md | Alternativa descartada | Retry indefinido | TRANSCRICAO | [09:15] Diego |
 | ADR-002-ALT-02 | docs/adrs/ADR-002-retry-com-backoff-exponencial-e-dlq.md | Alternativa descartada | Apenas 3 tentativas | TRANSCRICAO | [09:16] Bruno |
 | ADR-002-ALT-03 | docs/adrs/ADR-002-retry-com-backoff-exponencial-e-dlq.md | Alternativa descartada | Marcar failed na própria outbox | TRANSCRICAO | [09:18] Diego |
@@ -279,7 +279,7 @@ CODIGO (16.5%).
 | ADR-004-ALT-02 | docs/adrs/ADR-004-entrega-at-least-once-com-x-event-id.md | Alternativa descartada | At-most-once (plausível, não debatida; contraria o retry) | TRANSCRICAO | [09:15] Diego |
 | ADR-004-CON-01 | docs/adrs/ADR-004-entrega-at-least-once-com-x-event-id.md | Trade-off | Responsabilidade de deduplicar fica com o cliente | TRANSCRICAO | [09:25] Sofia |
 | ADR-004-CON-02 | docs/adrs/ADR-004-entrega-at-least-once-com-x-event-id.md | Trade-off | Cliente precisa guardar IDs além da janela de retry | TRANSCRICAO | [09:18] Diego |
-| ADR-004-CON-03 | docs/adrs/ADR-004-entrega-at-least-once-com-x-event-id.md | Restrição | Replay deve preservar o X-Event-Id | TRANSCRICAO | [09:25] Diego |
+| ADR-004-CON-03 | docs/adrs/ADR-004-entrega-at-least-once-com-x-event-id.md | Proposta (lacuna) | Proposta (RFC QA-13): replay preserva o X-Event-Id | TRANSCRICAO | [09:25] Diego |
 | ADR-004-CON-04 | docs/adrs/ADR-004-entrega-at-least-once-com-x-event-id.md | Proposta (lacuna) | Um X-Event-Id por par evento/endpoint | TRANSCRICAO | [09:44] Sofia |
 | ADR-005 | docs/adrs/ADR-005-worker-separado-em-polling.md | Decisão | Worker em processo separado, polling de 2 s, instância única | TRANSCRICAO | [09:10] Larissa |
 | ADR-005-ALT-01 | docs/adrs/ADR-005-worker-separado-em-polling.md | Alternativa descartada | Trigger no banco para acordar o worker | TRANSCRICAO | [09:09] Bruno |
@@ -307,6 +307,6 @@ CODIGO (16.5%).
 | ADR-007-CON-01 | docs/adrs/ADR-007-snapshot-do-payload-e-filtro-na-insercao.md | Trade-off | Mudança de filtro ou cadastro não é retroativa | TRANSCRICAO | [09:34] Bruno |
 | ADR-007-CON-02 | docs/adrs/ADR-007-snapshot-do-payload-e-filtro-na-insercao.md | Trade-off | Transação de status ganha consulta aos webhooks | CODIGO | `src/modules/orders/order.service.ts` |
 | ADR-007-CON-03 | docs/adrs/ADR-007-snapshot-do-payload-e-filtro-na-insercao.md | Questão em aberto | Eventos já enfileirados de endpoint desativado ou removido | TRANSCRICAO | [09:33] Bruno |
-| ADR-007-CON-04 | docs/adrs/ADR-007-snapshot-do-payload-e-filtro-na-insercao.md | Restrição | Criação do pedido não passa por changeStatus; PENDING nunca é destino | CODIGO | `src/modules/orders/order.status.ts` |
+| ADR-007-CON-04 | docs/adrs/ADR-007-snapshot-do-payload-e-filtro-na-insercao.md | Restrição | Nenhuma transição leva a PENDING, logo assiná-lo não gera evento | CODIGO | `src/modules/orders/order.status.ts` |
 | ADR-007-CON-05 | docs/adrs/ADR-007-snapshot-do-payload-e-filtro-na-insercao.md | Proposta (lacuna) | Uma linha de outbox por endpoint interessado | TRANSCRICAO | [09:44] Sofia |
 | ADR-007-CON-06 | docs/adrs/ADR-007-snapshot-do-payload-e-filtro-na-insercao.md | Trade-off | Snapshot pode chegar desatualizado | TRANSCRICAO | [09:52] Larissa |

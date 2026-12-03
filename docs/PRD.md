@@ -147,7 +147,7 @@ Probabilidade e impacto são avaliação desta redação.
 | PRD-RISK-08 | Mudança no fluxo de pedidos introduzir regressão, ou falha no registro do evento impedir a mudança de status ([09:40] Bruno) | Baixa | Alto | Testes de integração do fluxo de status, existentes e novos |
 | PRD-RISK-09 | URL cadastrada ser usada para alcançar a rede interna e o histórico devolver a resposta | Média | Alto | Recusar destinos internos; Sofia valida (RFC e FDD) |
 | PRD-RISK-10 | Preservar a ordem por pedido atrasar eventos por horas quando há reenvio | Média | Médio | Marcos e Diego decidem entre ordem e atraso (RFC, QA-7) |
-| PRD-RISK-11 | Processador parado sem ninguém perceber | Baixa | Alto | Acompanhar o evento pendente mais antigo e alertar |
+| PRD-RISK-11 | Processador parado sem ninguém perceber | Baixa | Alto | Alertar quando o processador parar de emitir sinal periódico e quando o evento vencido mais antigo envelhecer |
 
 ## Critérios de aceitação
 
