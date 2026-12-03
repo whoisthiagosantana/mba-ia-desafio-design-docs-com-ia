@@ -283,7 +283,7 @@ A reunião exigiu apenas `https` ([09:23] Sofia). Esta proposta, a validar na re
 Base `/api/v1`. Todas as rotas exigem `Authorization: Bearer <JWT>`. Falhas de forma (tipo, campo ausente, `:id` que
 não é UUID, validado com `validate({ params })`) são `400 VALIDATION_ERROR`; token ausente ou inválido,
 `401 UNAUTHORIZED`. JSON malformado hoje resulta em `500`, porque `src/middlewares/error.middleware.ts` não trata o
-erro do `express.json`; a feature não muda isso.
+erro do `express.json()`; a feature não muda isso.
 
 Erros seguem o formato atual; `details` só aparece quando existe:
 
@@ -586,7 +586,7 @@ Sem tracing distribuído na v1. A trilha de um evento é reconstruída assim: o 
 | FDD-DEP-04 | `src/config/env.ts` valida todas as variáveis: o worker precisa de `DATABASE_URL` e também de `JWT_SECRET` |
 | FDD-DEP-05 | Compatibilidade: os payloads de sucesso dos endpoints atuais não mudam; `PATCH /api/v1/orders/:id/status` ganha os erros possíveis da publicação |
 | FDD-DEP-06 | Revisão de segurança de ao menos dois dias úteis antes do deploy ([09:46] Sofia) |
-| FDD-DEP-07 | Portal do desenvolvedor documentando deduplicação e integração (Marcos, [09:26] e [09:40]) |
+| FDD-DEP-07 | Portal do desenvolvedor documentando deduplicação e integração ([09:26] Marcos, [09:40] Marcos) |
 
 ## 11. Integração com o sistema existente
 
